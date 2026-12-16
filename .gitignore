@@ -1,0 +1,20 @@
+# Local data never belongs in a release.
+xtream.json*
+state.json*
+profile*.json*
+settings.json*
+trakt.auth*
+trakt-watched.json*
+session.json*
+auth.json*
+cookies.txt
+.env*
+*.p12
+*.jks
+*.keystore
+*.key
+*.apk
+*.ipk
+*.log
+.DS_Store
+__pycache__/

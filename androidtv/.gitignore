@@ -1,0 +1,12 @@
+build/
+dist/
+*.o
+.DS_Store
+
+# Android TV (Gradle output, local SDK path, packed libraries)
+androidtv/.gradle/
+androidtv/build/
+androidtv/app/build/
+androidtv/local.properties
+androidtv/app/src/main/jniLibs/
+tools/crashrelay/.wrangler/

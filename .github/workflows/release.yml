@@ -1,0 +1,33 @@
+name: Publish Origins Plus downloads
+on:
+  push:
+    branches: ['delivery/v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Retry a pending version, such as 1.2.13
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: public-downloads
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: >-
+      github.repository == 'achcha83-wq/origins-plus-releases' &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the five files and publish against the source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY: ${{ inputs.version }}
+        run: python3 -B .github/release.py
