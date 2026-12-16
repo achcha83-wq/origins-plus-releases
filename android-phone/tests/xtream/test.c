@@ -1,3 +1,4 @@
+void op_status(int feature, int value) { (void)feature; (void)value; }
 /* Run against local fixtures only. Exercise the same parser and guide callback as the TV. */
 #include <assert.h>
 #include "../../src/core/xtream.c"

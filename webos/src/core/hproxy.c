@@ -1,3 +1,4 @@
+#include "core/applog.h"
 #include "core/hproxy.h"
 #include "core/net.h"
 #include "core/sbdts.h"
@@ -72,7 +73,7 @@ static int overridden(const Ent *e, const char *line) { /* the addon's response 
 }
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud; if (c->sent) return;
-  int code; if (sscanf(line, "HTTP/%*s %d", &code) == 1) { c->status = code; c->hl = 0; return; } /* a new hop */
+  int code; if (sscanf(line, "HTTP/%*s %d", &code) == 1) { if (c->e && c->e->live && code >= 200 && (code < 300 || code >= 400)) op_status(3, code); c->status = code; c->hl = 0; return; } /* a new hop */
   if (!strncasecmp(line, "location:", 9)) { char loc[4096], nb[4096]; const char *v = line + 9; while (*v == ' ') v++; snprintf(loc, sizeof loc, "%.*s", (int)strcspn(v, "\r\n"), v); url_resolve(c->base, loc, nb, sizeof nb); snprintf(c->base, sizeof c->base, "%s", nb); } /* where the playlist really is: its own lines are beside it */
   if (!strncasecmp(line, "content-range:", 14)) { long long a; if (sscanf(line + 14, " bytes %lld-", &a) == 1 && a >= 0) c->at = a; } /* (the TV's tap: where these bytes sit in the file) */
   if (line[0] == '\r' || line[0] == '\n') { if (c->status < 200 || (c->status >= 300 && c->status < 400)) return; /* the end of a redirect's head */
@@ -344,7 +345,9 @@ static void *serve(void *a) {
         const char *go = c.viaFin ? e.fin : target; snprintf(c.base, sizeof c.base, "%s", go); c.pl = looks_playlist(target);
         if (e.tap && !c.head && !c.pl) c.tapId = id;
         if (e.live) {
+          if (!c.head && !strcmp(go, e.url)) op_status(5, 1);
           st = net_pipe_sync_ct(go, hdrs, c.head, on_hdr, on_body, &c, 5, 4500);
+          if (!c.status && !st) op_status(3, 0);
           /* A provider redirect can stall or end empty. Retry the original
              channel once, only before sending anything to the decoder. */
           if (!pass && !c.head && !c.failed && !strcmp(go, e.url) && live_client_open(fd)

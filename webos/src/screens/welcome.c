@@ -111,7 +111,7 @@ static const struct { const char *t, *l, *b[MAXB], *ic[MAXB]; int pv, ctl; } TOU
     { "TMDB: titles and descriptions in your language, and its reviews", "Trakt: the rating, how people spread theirs, and their comments" },
     { "set_lang", "reviews" }, PV_YOURKEYS, 0 },
   { "Thank you", "Made by one person in free time. No ads and no tracking.",
-    { "Something wrong? Settings \xe2\x80\xba About \xe2\x80\xba Share logs", "Enjoying it? Support it, or star it on GitHub" },
+    { "Something wrong? Settings \xe2\x80\xba About \xe2\x80\xba Report a problem", "Enjoying it? Support it, or star it on GitHub" },
     { "g_bug", "g_heart" }, PV_THANKS, 0 },
 };
 #define NTOUR (int)(sizeof TOUR / sizeof TOUR[0])
@@ -274,7 +274,7 @@ static void settings_page(float a, int focus, float usbOn, int about) { /* about
     { const char *u = T("Up to date"), *wl = T("What\xe2\x80\x99s new"); float sw = 40 + text_width(u, 26, 700, 0), ww = 40 + 26 + 10 + text_width(wl, 26, 700, 0);
       gfx_rrect(tx, ty, sw, sh, sh / 2, WHITE_A(24)); text_draw(u, tx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, WHITE_A(230), 0, 0, ALIGN_LEFT);
       float wx = tx + sw + 14; gfx_rrect(wx, ty, ww, sh, sh / 2, WHITE_A(14)); gfx_ring(wx, ty, ww, sh, sh / 2, 1, WHITE_A(46)); icon_draw("g_spark", wx + 18, ty + sh / 2 - 13, 26, ACC2); text_draw(wl, wx + 54, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, WHITE_A(240), 0, 0, ALIGN_LEFT); }
-    static const char *AL[3] = { "Check for updates", "Report a bug / Share logs", "Join our Discord" };
+    static const char *AL[3] = { "Check for updates", "Report a problem", "Join our Discord" };
     float ry = cy + ch + 16; for (int i = 0; i < 3; i++) { int f = i == focus; float rh = 66, pk = f ? ok_press() : 0, d = 6 * pk;
       if (f) lglass_accent(cx + d, ry + d * 0.6f, cw - 2 * d, rh - 1.2f * d, 18, 1);
       float lx = cx + 24; if (i == 2) { icon_draw("discord", lx, ry + rh / 2 - 17, 34, f ? ACC_FG : RGB(0x58, 0x65, 0xf2)); lx += 34 + 18; }
@@ -815,15 +815,15 @@ static void sc_yourkeys(int st, float t) {
 }
 
 /* -- 8. the thank-you: how to share logs, then the codes to support it, as the app's own cards show them -- */
-/* how to share logs, as the app does it: Settings, About, Share logs, OK; the card (logcard.c, drawn by itself): what went
+/* how to share logs, as the app does it: Settings, About, Report a problem, OK; the card (logcard.c, drawn by itself): what went
    wrong, OK sends, then the reference to give and the code to scan (a loop of 9 s) */
 static void logs_howto(float t) {
   float L = 9.0f; t = fmodf(t, L); float card = eo(2.4f, 2.75f, t) * (1 - eo(8.4f, 8.8f, t));
-  cam(t, 0.9f, 2.5f, 1240, 640, 1.6f); /* About first, then in on Share logs as it is chosen, out as its card comes */
+  cam(t, 0.9f, 2.5f, 1240, 640, 1.6f); /* About first, then in on Report a problem as it is chosen, out as its card comes */
   settings_page(1, t < 0.8f ? -1 : t < 1.4f ? 0 : 1, 0, 1); topbar(-1, -1, 1, 0, 0);
   push(0.8f, L, ORB_RIGHT, 0.4f); push(1.4f, L, ORB_DOWN, 0.3f); push(2.4f, L, ORB_OK, 0.7f); push(3.4f, L, ORB_DOWN, 0.3f); push(5.0f, L, ORB_OK, 0.7f); push(5.4f, L, ORB_DONE, 0.8f);
   if (card > 0.004f) { float sc = 0.97f + 0.03f * card; gfx_opacity_push(card); gfx_rect(0, 0, SB_W, SB_H, BLACK_A(110)); gfx_scale_push(sc, sc, SB_W / 2, SB_H / 2);
-    logcard_picture(t < 5.2f, t < 3.4f ? 0 : 1, "K7Q2", t - 5.2f); gfx_scale_pop(); gfx_opacity_pop(); } /* (Won't play picked, then sent) */
+    logcard_picture(t < 5.2f, t < 3.4f ? 0 : 1, "OP-DEMO-0000", t - 5.2f); gfx_scale_pop(); gfx_opacity_pop(); } /* (Won't play picked, then sent) */
   press(K_OK, T("OK"), vis(t, 1.9f, 2.9f, 0.2f), (t - 2.2f) / 0.35f, 400, PRESS_Y);
   press(K_OK, T("Send"), vis(t, 4.5f, 5.5f, 0.2f), (t - 4.8f) / 0.35f, 400, PRESS_Y);
 }

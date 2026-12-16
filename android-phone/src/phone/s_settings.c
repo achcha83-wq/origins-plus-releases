@@ -59,7 +59,7 @@ static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From 
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
 enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
-typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
+typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[16]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
 
@@ -198,22 +198,22 @@ static void install_act(int a, int b) { (void)a; (void)b; update_install(); } /*
 static void news_act(int a, int b) { (void)a; (void)b; void ph_whatsnew_show(void); ph_whatsnew_show(); }
 static void url_act(int a, int b) { (void)b; const char *u = a == 2 ? "https://discord.gg/SJEtyV3kW6" : a ? welcome_github_url() : welcome_support_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); }
 static void swatch_act(int i, int b) { (void)b; store_set("accent", i == 0 ? "logo" : i == 1 ? "adaptive" : ACCENT_KEYS[i - 2]); accent_apply(); }
-/* Share logs, as on the TV: the logs sealed (only the developer can open them) and left on the relay; the 4-letter
-   code finds them. A sheet says so, shows the code (the same one for 10 minutes), and opens a new issue with it in */
+/* Fixed diagnostics only. Confirm separately before uploading. */
 #include "core/applog.h"
 #include "core/crashrep.h"
-#ifdef SB_REPO
-#define SB_ISSUES "https://github.com/stremio-origin/" SB_REPO "/issues/new" /* the app's own repository (iPhone: ios, Android: android-phone) */
-#else
-#define SB_ISSUES "https://github.com/stremio-origin/android-phone/issues/new" /* the phone app's own repository */
-#endif
+#define SB_ISSUES "https://github.com/achcha83-wq/origins-plus-releases/issues/new"
+static int selectedReport;
 static struct { int state; char out[16]; } LG; /* state: 2 the reason asked, 0 sending, 1 done (out: the code), -1 failed */
-#define NREASON 7
-static const char *const RV[NREASON] = { "crash", "play", "slow", "subs", "picture", "menus", "other" }; /* (as the relay knows them, LG main's logcard.c) */
-static const char *const RL[NREASON] = { "Crashes", "Won\xe2\x80\x99t play", "Buffering or slow", "Subtitles or audio", "Picture", "Menus or navigation", "Something else" };
-static void lg_reason(int i, int b) { (void)b; if (LG.state != 2 || i < 0 || i >= NREASON) return; pplat_haptic_k(HK_TICK, 0.6f); applog_share_about(RV[i], "settings"); LG.state = 0; LG.out[0] = 0;
+#define NREASON 9
+static const char *const RV[NREASON] = { "crash", "play", "slow", "subs", "picture", "live", "guide", "menus", "other" }; /* (as the relay knows them, LG main's logcard.c) */
+static const char *const RL[NREASON] = { "Crashes", "Won\xe2\x80\x99t play", "Buffering or slow", "Subtitles or audio", "Picture", "Live TV", "Programme guide", "Menus or navigation", "Something else" };
+static void lg_reason(int i, int b) { (void)b; if (LG.state != 2 || i < 0 || i >= NREASON) return; pplat_haptic_k(HK_TICK, 0.6f); selectedReport=i; LG.state=3; }
+static void lg_send(int a,int b) {
+  (void)a; (void)b;
+  if (LG.state!=3) return;
+  applog_share_about(RV[selectedReport], "settings"); LG.state = 0; LG.out[0] = 0;
   if (!applog_share_start()) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "seal"); } }
-static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(),
+static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Support%%20reference%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0APublic%%20issue.%%20Do%%20not%%20include%%20personal%%20details%%20or%%20credentials.", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(),
 #ifdef SB_IOS
   "iOS"
 #else
@@ -222,28 +222,36 @@ static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, 
   ); if (!pplat_open_url(u)) toast(u, 3000, NULL); }
 static void lg_close(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
 static void lg_draw(float a) {
-  if (LG.state == 0) { char o[16]; int st = applog_share_state(o, sizeof o); if (st == 1 && strlen(o) == 4) { LG.state = 1; snprintf(LG.out, sizeof LG.out, "%s", o); snprintf(S.code, sizeof S.code, "%s", o); } else if (st < 0) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "%s", o); } }
-  if (LG.state == 2) { /* what went wrong first: it goes with the logs, and sorts them for the developer */
-    const float cw = SB_W - 2 * PAD, RRH = 84; const char *ln = T("What went wrong? Your logs go to the developer, sealed: only they can open them.");
+  if (LG.state == 0) { char o[16]; int st = applog_share_state(o, sizeof o); if (st == 1 && strlen(o) == 12) { LG.state = 1; snprintf(LG.out, sizeof LG.out, "%s", o); snprintf(S.code, sizeof S.code, "%s", o); } else if (st < 0) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "%s", o); } }
+  if (LG.state==3) {
+    float y=sheet_panel(588+INS_B,a), cw=SB_W-2*PAD;
+    text_draw(T(RL[selectedReport]),SB_W/2,y+44,F_H2,800,TXT,-0.2f,cw,ALIGN_CENTER);
+    text_draw_wrapped(T("Send encrypted app, platform and error details to Origins+? Kept for 30 days. No raw logs, logins or viewing history."),SB_W/2,y+136,cw-20,6,F_SMALL+1,500,TXT2,0,ALIGN_CENTER,34);
+    button(PAD,y+360,cw,80,NULL,T("Send report"),1,lg_send,0,0);
+    button(PAD,y+458,cw,80,NULL,T("Cancel"),0,lg_close,0,0);
+    return;
+  }
+  if (LG.state == 2) { /* what went wrong first: the device sends only the category number */
+    const float cw = SB_W - 2 * PAD, RRH = 74; const char *ln = T("Choose a problem. Review before sending.");
     int n2 = text_wrap_count(ln, cw - 40, 4, F_SMALL + 1, 500, 0); if (n2 < 1) n2 = 1; float h = 104 + n2 * 32 + 26 + NREASON * RRH + 28 + 80 + 18 + INS_B, y = sheet_panel(h, a);
-    text_draw(T("Share logs"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
+    text_draw(T("Report a problem"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
     text_draw_wrapped(ln, SB_W / 2, y + 104, cw - 40, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32); float ty = y + 104 + n2 * 32 + 26;
     gfx_rrect(PAD, ty, cw, NREASON * RRH, 26, WHITE_A(9)); gfx_ring(PAD, ty, cw, NREASON * RRH, 26, 1, WHITE_A(16));
     for (int i = 0; i < NREASON; i++) { float ry = ty + i * RRH, pk = press_k(PAD, ry, cw, RRH); gfx_clip_push(PAD, ty, cw, NREASON * RRH); if (pk > 0) gfx_rect(PAD, ry, cw, RRH, WHITE_A((int)(16 * pk))); gfx_clip_pop(); if (i) gfx_rect(PAD + 28, ry, cw - 56, 1, WHITE_A(14));
       text_draw(T(RL[i]), PAD + 28, ry + RRH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, cw - 100, ALIGN_START); icon_draw("ph_chev", PAD + cw - 26 - 30, ry + RRH / 2 - 15, 30, WHITE_A(90)); hit_act(PAD, ry, cw, RRH, lg_reason, i, 0); }
     button(PAD, ty + NREASON * RRH + 28, cw, 80, NULL, T("Close"), 0, lg_close, 0, 0); return; }
   float h = 640 + INS_B, y = sheet_panel(h, a), cw = SB_W - 2 * PAD;
-  text_draw(T("Share logs"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
-  text_draw_wrapped(T("The app's logs are sealed so only the developer can read them, and a code finds them. Give the code with what happened: nothing personal is in them."), SB_W / 2, y + 104, cw - 20, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32);
+  text_draw(T("Report a problem"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
+  text_draw_wrapped(T("Keep your code for Origins+ support. GitHub issues are public. Never post personal details."), SB_W / 2, y + 104, cw - 20, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32);
   float cy = y + 260; gfx_rrect(PAD, cy, cw, 140, 26, SURF2);
-  if (LG.state == 1) text_draw(LG.out, SB_W / 2, cy + 70 - text_line_height(72) / 2.0f, 72, 900, ACC2, 18, 0, ALIGN_CENTER);
+  if (LG.state == 1) text_draw(LG.out, SB_W / 2, cy + 70 - text_line_height(54) / 2.0f, 54, 900, ACC2, 1, 0, ALIGN_CENTER);
   else if (LG.state == 0) { spinner(SB_W / 2, cy + 70, 20); }
-  else text_draw_wrapped(T(!strcmp(LG.out, "net") || !strcmp(LG.out, "timeout") ? "No internet connection" : "Couldn\xe2\x80\x99t share the logs. Try again in a moment"), SB_W / 2, cy + 46, cw - 40, 2, F_BODY, 600, TXT2, 0, ALIGN_CENTER, 34);
-  float by = cy + 170; if (LG.state == 1) { button(PAD, by, cw, 80, "ph_ext", T("Report an issue with this code"), 1, lg_issue, 0, 0); by += 96; }
+  else text_draw_wrapped(T(!strcmp(LG.out, "net") || !strcmp(LG.out, "timeout") ? "No internet connection" : "Could not send the report. Try again later."), SB_W / 2, cy + 46, cw - 40, 2, F_BODY, 600, TXT2, 0, ALIGN_CENTER, 34);
+  float by = cy + 170; if (LG.state == 1) { button(PAD, by, cw, 80, "ph_ext", T("Open public GitHub issue"), 1, lg_issue, 0, 0); by += 96; }
   button(PAD, by, cw, 80, NULL, T("Close"), 0, lg_close, 0, 0);
 }
 static const PhSheet lgSheet = { lg_draw, NULL, NULL };
-static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 2; LG.out[0] = 0; ph_sheet_open(&lgSheet); } /* (the reason first: lg_reason starts the share) */
+static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 2; LG.out[0] = 0; ph_sheet_open(&lgSheet); } /* (confirmation follows category selection) */
 static void tmdb_act(int a, int b) { (void)a; (void)b; tmdb_key_clear(); toast(T("Titles and descriptions in English"), 2000, NULL); }
 static void lang_pick(int i) { if (i < 0 || i >= i18n_lang_count() + 1) return; store_set("uiLang", i == 0 ? "auto" : i18n_lang_code(i - 1)); store_flush(); toast(T("The app restarts in the new language"), 2000, NULL); i18n_init(plat_asset_dir(), store_get("uiLang", "auto")); text_set_rtl(i18n_rtl()); }
 static void lang_row(int i, int b) { (void)b; const char *cur = store_get("uiLang", "auto"); const char *code = i ? i18n_lang_code(i - 1) : "auto"; if (strcmp(cur, code)) lang_pick(i); }
@@ -548,7 +556,7 @@ static float main_list(float y) {
       int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 3);
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
       { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
-      { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
+      { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
       y = grp_end();
       { y += head(y, T("Support the project")); grp(y, 1 + sup + gh); /* under About, on the first page, with its own heading */
         act_row(y, "discord", RGB(0x58, 0x65, 0xf2), T("Join our Discord"), NULL, url_act, 2); y += RH;
@@ -704,7 +712,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       if (av) { act_row(y, "st_update", TINT_GREEN, st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()[0] ? update_msg() : T("Downloads, checks and installs it; the app opens again by itself"), install_act, 0); y += RH; }
       act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;
       act_row(y, "st_new", TINT_PURPLE, T("What\xe2\x80\x99s new"), T1("Version {v}", "v", update_current()), news_act, 0); y += RH;
-      act_row(y, "st_logs", TINT_GREY, T("Share logs"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Share the code and describe the issue"), logs_act, 0); if (cr) { y += RH; sw_row(y, T("Send crash and device reports"), NULL, "crashReports", 1); } y = grp_end(); /* (one switch, on unless switched off: crash reports and the device reports, the owner, 2026-12-01) */ /* (a build that can send them: only after a crash, sealed, kept 30 days) */
+      act_row(y, "st_logs", TINT_GREY, T("Report a problem"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Send private diagnostics"), logs_act, 0); if (cr) { y += RH; sw_row(y, T("Send crash and freeze reports"), T("Private diagnostics on restart. Kept for 30 days."), "opAutoCrash", 0); } y = grp_end();
       { /* the fine print, in short points: what it is, what it is not, TMDB's credit (their logo and their words) */
         static const char *PTS[] = { "Unofficial client for Stremio addons. Stremio is a trademark of its owner; this app is not affiliated with it.",
           "This product uses the TMDB API but is not endorsed or certified by TMDB",

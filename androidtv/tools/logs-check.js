@@ -14,6 +14,7 @@ function open(code, page, privB64) { // page: base64 of SBL3 | one-time key (65)
 }
 var BIN = process.argv[2] || 'build/logs-test', fails = 0;
 function scrub(t) {
+  if (/\/(live|movie|series)\/|player_api\.php/i.test(t)) return '[private stream address]';
   return String(t || '').slice(0, 2000)
     .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/g, '$1?…') // query strings carry keys / tokens
     .replace(/[A-Za-z0-9_\-]{24,}/g, function (m) { return /\d/.test(m) ? '…' : m; }) // any long key-like run with a digit (debrid keys, addon configs, tokens, hashes); a long name of letters alone stays
@@ -69,6 +70,7 @@ bad = 0;
 ok('pbkdf2-sha256 vs node', !bad);
 // 3. scrubbing: hand-picked lines and random ones from an alphabet full of the patterns' edges
 var lines = [
+  'https://example.invalid/live/fixture/short/1.ts', 'https://example.invalid/player_api.php?test=1',
   '[net] GET https://torrentio.strem.fun/realdebrid=ABCDEF1234567890abcdef1234567890/stream/movie/tt0111161.json?x=1#f',
   '[sync] signed in as some.one+tv@example.co.uk, authKey: "a1b2c3d4e5f6a7b8c9d0e1f2" token=abc, password = hunter22',
   '[p2p] magnet:?xt=urn:btih:0123456789abcdef0123456789ABCDEF01234567&dn=x 198.51.100.20:8080 10.0.0.1 1.2.3.4567',
@@ -97,23 +99,16 @@ fs.writeFileSync(inF, lines.join('\0') + '\0');
 var dev = crypto.createECDH('prime256v1'); dev.generateKeys();
 var other = crypto.createECDH('prime256v1'); other.generateKeys();
 ok('p-256 shared secret vs node', run(['ecdh', other.getPrivateKey('hex'), dev.getPublicKey('hex')]) === other.computeSecret(dev.getPublicKey()).toString('hex'));
-var code = 'K7M2', text = lsScrub(lines.slice(0, 9).join('\n')) + '\n' + 'filler line\n'.repeat(3000);
+var code = 'K7M2R8F5', text = '[1,10214,1,9,8,0,1,3,403,3,1,1,3,0,0,4,2]';
 fs.writeFileSync(inF, text); run(['seal', code, dev.getPublicKey('base64'), inF, outF]);
 var page = fs.readFileSync(outF, 'utf8'), opened = '';
 try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = 'ERROR ' + e.message; }
 ok('sealed page opens (' + page.length + ' base64 chars)', opened === text);
-var big = ''; for (i = 0; i < 30000; i++) big += crypto.randomBytes(6).toString('hex') + ' line ' + i + '\n'; /* hardly compresses: only the newest part fits */
-fs.writeFileSync(inF, big); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
-try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
-var CUT = '[older lines left out: the page holds about 64 KB]\n';
-ok('a large bundle keeps its newest part', opened.length > 1000 && opened.startsWith(CUT) && big.endsWith(opened.slice(CUT.length)) && page.length < 64000, page.length + ' chars, ' + opened.length + ' of ' + big.length + ' kept');
-/* with the bundle's own header (version, build, device, then "== app =="): it stays, then the note, then the newest whole lines */
-var head = 'Stremio Origin 1.1.0 build abc123\nwebOS 6.0 OLED55C1\nRAM 1.5 GB\n== app ==\n', bh = head + big;
-fs.writeFileSync(inF, bh); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
-try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
-var rest = opened.slice(head.length + CUT.length);
-ok('a large bundle keeps its header', opened.startsWith(head + CUT) && rest.length > 1000 && bh.endsWith(rest) && /^[0-9a-f]{12} line \d+\n/.test(rest) && page.length < 64000, page.length + ' chars, header kept, ' + rest.length + ' newest chars, whole lines');
-var refused = false; try { open('K7M3', fs.readFileSync(outF, 'utf8'), dev.getPrivateKey('base64')); } catch (e) { refused = true; }
+var tooLong = false;
+fs.writeFileSync(inF, 'x'.repeat(256));
+try { run(['seal', code, dev.getPublicKey('base64'), inF, outF]); } catch (e) { tooLong = true; }
+ok('reject oversized data instead of sending log pages', tooLong);
+var refused = false; try { open('K7M2R8F6', page, dev.getPrivateKey('base64')); } catch (e) { refused = true; }
 ok('another code does not open it', refused);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok'); process.exit(fails ? 1 : 0);

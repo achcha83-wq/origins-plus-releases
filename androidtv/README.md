@@ -45,7 +45,7 @@
 - Picture size: original, fill or zoom
 - The app's own screen saver
 - Made for the Android TV remote
-- 28 languages, Arabic included (right to left); Share logs from the app and package updates on GitHub
+- 28 languages, Arabic included (right to left), optional private diagnostics and package updates on GitHub
 
 ## Install
 Download the **Android TV** APK for Android TV or Fire TV from [Origins+ releases](https://github.com/achcha83-wq/origins-plus-releases/releases/latest). [Installation steps](docs/install.md).
@@ -55,8 +55,8 @@ Android 5.0 or later. Developed and tested on Android TV emulators (Android 12).
 
 ## Privacy
 - Sign-in goes directly to Stremio. Your account stays on the Android TV.
-- A short, scrubbed device report goes out once a day, and crash reports when the app crashes, so problems can be fixed per device. One switch turns them off: Settings > About. Never titles, links or accounts. [More](https://stremioorigin.com/privacy/)
-- Share logs are sent only when you press Share logs.
+- Send an encrypted diagnostic report in **Settings → About → Report a problem**. The app asks you to confirm. Share the resulting OP reference if you need help. [How reports work](../README.md#private-problem-reports)
+- Automatic crash and freeze reports are off by default. Reports contain fixed numeric fields and stay in the inbox for 30 days. Raw logs, IPTV credentials, profiles and viewing history are excluded.
 
 ## Trakt
 Trakt is optional. You link it with a code and the sign-in stays on the Android TV. While it is linked, what you watch is added to your Trakt history. The app also reads your Trakt name and stats, history, watchlist, recommendations, watched marks and paused positions, only to show them in the app. Unlink any time: Settings > Trakt > Disconnect Trakt.

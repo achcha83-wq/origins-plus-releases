@@ -468,11 +468,7 @@ int main(int argc, char **argv) {
     { static int hangAt = -2; if (hangAt == -2) hangAt = getenv("SB_HANG_AT") ? atoi(getenv("SB_HANG_AT")) : -1; if (frame == hangAt) { fprintf(stderr, "[dev] a 20 s freeze, to test its report\n"); SDL_Delay(20000); } } /* development: the main loop stuck at that frame */
     { static int crashAt = -2; if (crashAt == -2) crashAt = getenv("SB_CRASH_AT") ? atoi(getenv("SB_CRASH_AT")) : -1; /* development: a crash at that frame, to test its report */
       if (crashAt >= 0 && frame == crashAt) crash_deep(3);
-      static int bundleAt = -2; if (bundleAt == -2) bundleAt = getenv("SB_BUNDLE_OUT") ? 400 : -1; /* development: what Share logs would send, written to a file */
-      { static int shareAt = -2, said; if (shareAt == -2) shareAt = getenv("SB_SHARE_AT") ? atoi(getenv("SB_SHARE_AT")) : -1; /* development: Share logs at that frame, its code in the log */
-        if (shareAt >= 0 && frame == shareAt) { if (getenv("SB_SHARE_NOTE")) applog_share_note(getenv("SB_SHARE_NOTE")); applog_share_start(); } /* (SB_SHARE_NOTE: the optional line, for testing) */
-        if (shareAt >= 0 && frame > shareAt && !said) { char o[64]; int st = applog_share_state(o, sizeof o); if (st != 0) { said = 1; fprintf(stderr, "[dev] share %s: %s\n", st > 0 ? "code" : "failed", o); } } }
-      if (frame == bundleAt) { extern char *applog_bundle(void); char *bb = applog_bundle(); FILE *bf = fopen(getenv("SB_BUNDLE_OUT"), "w"); if (bf && bb) fputs(bb, bf); if (bf) fclose(bf); free(bb); } }
+    }
     p2p_test_tick(frame); /* development: SB_P2PTEST / SB_P2PCYCLES */
     { static int lt = -1; if (lt < 0) lt = getenv("SB_LIVE_TEST") ? 0 : 9; /* development: SB_LIVE_TEST=1 tunes in to the first channel of the first live catalog after 9 s, SB_LIVE_ZAP=1 then switches to the next one 12 s later */
       if (lt == 0 && frame == 90) { live_refresh(1); lt = 1; fprintf(stderr, "[live] test: %d live catalogs\n", live_catalogs()); }

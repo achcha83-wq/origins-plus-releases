@@ -396,7 +396,7 @@ int net_post_sync(const char *url, const char *const *headers, const void *body,
   f_easy_setopt(c, CURLOPT_URL, url); f_easy_setopt(c, CURLOPT_POST, 1L); f_easy_setopt(c, CURLOPT_POSTFIELDS, body); f_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)len);
   if (hs) f_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data); f_easy_setopt(c, CURLOPT_WRITEDATA, &r); f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-  f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 6000L); f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs); f_easy_setopt(c, CURLOPT_USERAGENT, ua());
+  f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 6000L); f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs); f_easy_setopt(c, CURLOPT_USERAGENT, "OriginsPlus-Diagnostics/1");
   if (caPath[0]) f_easy_setopt(c, CURLOPT_CAINFO, caPath);
   CURLcode rc = f_easy_perform(c); long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   f_easy_cleanup(c); if (hs) f_slist_free_all(hs); free(r.body);

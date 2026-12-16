@@ -17,4 +17,4 @@ What I know comes from my own testing and from reports by people running the app
 - The subtitle relay for web MKV films (new, on by default).
 - Dolby Vision profile 5 and converted Dolby Vision colours.
 
-If you try these, tell me how it went. Settings > About > Share logs gives a short code to paste in an issue.
+If you try these, tell me how it went. Use Settings → About → Report a problem. Share only the resulting OP reference in an issue.

@@ -1,3 +1,4 @@
+#include "core/applog.h"
 #include "core/xtream.h"
 #include "core/addons.h"
 #include "core/json.h"
@@ -82,7 +83,9 @@ static unsigned char *request(const XcAccount *a, const char *action, size_t *le
   char url[SB_URL_MAX];
   api_url(a, action, url);
   int status;
-  return net_fetch_sync(url, len, &status, 60000);
+  unsigned char *body = net_fetch_sync(url, len, &status, 60000);
+  op_status(1, status);
+  return body;
 }
 
 static cJSON *read_json(const XcAccount *a, const char *action) {
@@ -355,7 +358,7 @@ static const char *download(XcCatalog *c) {
   cJSON_ArrayForEach(f, formats)
     if (cJSON_IsString(f) && (!strcasecmp(f->valuestring, "m3u8") || !strcasecmp(f->valuestring, "hls"))) c->hls = 1;
   cJSON_Delete(root);
-  if (!active) return "Sign-in failed. Check your credentials and subscription.";
+  if (!active) { op_status(10, 0); return "Sign-in failed. Check your credentials and subscription."; }
   groups(c);
   size_t len;
   unsigned char *data = request(&c->account, "&action=get_live_streams", &len);
@@ -498,6 +501,7 @@ int xc_stream(const char *id, Stream *out) {
   strcpy(out->addon, "Xtream Codes");
   strcpy(out->name, "Live TV");
   /* Credentials belong to the HTTP client only, never the media pipeline or its logs. */
+  op_status(4, catalog.hls);
   return hproxy_live_url(url, out->url, sizeof out->url);
 }
 
@@ -547,6 +551,7 @@ static void epg_ready(int status, const unsigned char *data, size_t len, void *u
   s->pending = 0;
   time_t now = time(NULL);
   slot->refresh = now + 90;
+  op_status(2, status == 200 && !len ? -1 : status);
   if (status != 200 || !len) return;
   cJSON *root = net_json(data);
   const cJSON *list = js_arr(root, "epg_listings"), *obj;
@@ -564,6 +569,7 @@ static void epg_ready(int status, const unsigned char *data, size_t len, void *u
     }
     slot->refresh = now + (s->count ? 600 : 300);
   }
+  if (!list || !s->count) op_status(2, -1);
   net_json_free(root);
 }
 

@@ -71,6 +71,9 @@ static char *pass_email(const char *s, const char *rep) {
 
 /* ---- the app log line (kept on the TV) ---- */
 char *logscrub_line(const char *line) {
+  /* Never retain a raw Xtream stream address in the app log. */
+  if (strcasestr(line,"/live/") || strcasestr(line,"/movie/") || strcasestr(line,"/series/") ||
+      strcasestr(line,"player_api.php")) return strdup("[private stream address]");
   size_t n = strlen(line); if (n > 2000) { n = 2000; while (n && ((unsigned char)line[n] & 0xc0) == 0x80) n--; } /* .slice(0, 2000) */
   char *s = malloc(n + 1); memcpy(s, line, n); s[n] = 0;
   /* (https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]* -> $1?… */
@@ -328,6 +331,7 @@ size_t logseal_unb64(const char *s, unsigned char *out, size_t cap) {
   return n;
 }
 char *logseal_seal(const char *code, const unsigned char devPub[65], const char *text, size_t len) {
+  if (!text || !len || len>255 || strlen(code)!=8) return NULL;
   const struct uECC_Curve_t *cv = uECC_secp256r1(); uECC_set_rng(ecc_rng);
   if (devPub[0] != 4 || !uECC_valid_public_key(devPub + 1, cv)) return NULL;
   uint8_t eph[65], priv[32], shared[32]; eph[0] = 4;
@@ -337,18 +341,6 @@ char *logseal_seal(const char *code, const unsigned char devPub[65], const char 
   memcpy(km, pre, (size_t)pl); memcpy(km + pl, eph, 65); memcpy(km + pl + 65, shared, 32); sbc_sha256(km, kl, key); free(km);
   memset(priv, 0, sizeof priv); memset(shared, 0, sizeof shared);
   size_t gl; unsigned char *gz = gzip_of(text, len, &gl); if (!gz) return NULL;
-  if (gl > 40000) { /* the page holds ~64 KB: the header (version, build, device: it was cut off with the old lines)
-                       and the newest whole lines, smaller again until it fits */
-    static const char cut[] = "[older lines left out: the page holds about 64 KB]\n"; const size_t cl = sizeof cut - 1;
-    const char *he = strstr(text, "\n== app ==\n"); size_t hl = he && (size_t)(he - text) < 4096 ? (size_t)(he - text) + 11 : 0;
-    size_t keep = (size_t)((double)len * 38000 / gl);
-    for (int t = 0; t < 8 && gl > 40000; t++, keep = keep * 4 / 5) {
-      size_t from = len > keep ? len - keep : 0; if (from < hl) from = hl;
-      while (from > 0 && from < len && text[from - 1] != '\n') from++;
-      size_t nl = hl + cl + (len - from); char *t2 = malloc(nl + 1); if (!t2) { free(gz); return NULL; }
-      memcpy(t2, text, hl); memcpy(t2 + hl, cut, cl); memcpy(t2 + hl + cl, text + from, len - from);
-      free(gz); gz = gzip_of(t2, nl, &gl); free(t2); if (!gz) return NULL; }
-    if (gl > 40000) { free(gz); return NULL; } }
   size_t n = 4 + 65 + 12 + 16 + gl; unsigned char *out = malloc(n);
   memcpy(out, "SBL3", 4); memcpy(out + 4, eph, 65);
   if (!rnd(out + 69, 12)) { free(gz); free(out); return NULL; }

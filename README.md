@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.13
+## Download 1.2.14
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.13/tv.stremioorigin.iptv_1.2.13_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.13/Origins-Plus-1.2.13-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.13/Origins-Plus-1.2.13-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.13/Origins-Plus-1.2.13-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/tv.stremioorigin.iptv_1.2.14_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.13/Origins-Plus-1.2.13-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-SHA256.txt)
 
 ## First launch
 
@@ -22,6 +22,16 @@ A new installation starts without accounts, profiles, personal settings, playlis
 **All channels** is the default. To limit the guide on one device, choose **Channels → UK + Greece** in the Xtream Codes setup and select **Connect**. Other devices keep their own choice.
 
 The app stores IPTV credentials in a separate local file on your device. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
+
+## Private problem reports
+
+Use **Settings → About → Report a problem**, choose a category and select **Send report**. Give the maintainer the resulting **OP-XXXX-XXXX** reference. The reference cannot open a report. The optional GitHub issue is public. Leave credentials, logs, screenshots and identifying details out of it.
+
+**Send crash and freeze reports** starts off. If you enable it, the next start can send a crash category and an app-relative fault location for the same version. Turn it off in About at any time. There is no daily device report. Upgrade from earlier versions before using this feature.
+
+The app sends encrypted numeric diagnostics to the Origins+ maintainer. These cover app version, platform and problem type. Manual reports can include screen type, connection type, performance ranges, video format, stream status, retries and guide errors. Reports exclude raw logs, text, device identifiers, account details, addresses, IPTV codes, profiles, channel names and viewing history.
+
+Cloudflare handles the connection and uses the network address for rate limiting. The inbox stores a random reference, an issue grouping hash, receipt time and encrypted data. Only the owner's Mac holds the decryption key. Reports disappear from the inbox after 30 days. Hourly cleanup removes expired records from the active database. Provider recovery backups can persist for a further period. When the free service reaches its limits, sending can fail. Playback is independent of reporting.
 
 ## Updates and source
 

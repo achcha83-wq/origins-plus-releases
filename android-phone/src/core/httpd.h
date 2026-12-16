@@ -10,7 +10,7 @@
 
 /* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = the port is taken */
 int  httpd_start(void);
-/* the address to put in a QR: "http://<LAN IP>:8099/t/<token><suffix>" (suffix "", "/tmdb", "/trakt", "/ts", "/note");
+/* the address to put in a QR: "http://<LAN IP>:8099/t/<token><suffix>" (suffix "", "/tmdb", "/trakt", "/ts");
    0 (and "") when the TV has no network address. Starts the server. */
 int  httpd_url(const char *suffix, char *out, size_t cap);
 /* the address as shown under a code, the token hidden ("/t/••••") */
@@ -18,9 +18,6 @@ void httpd_url_shown(const char *url, char *out, size_t cap);
 /* text typed on the phone: the latest sequence number; when it is past `since`, the text (at most 80
    characters) is copied out */
 int  httpd_typed(int since, char *out, size_t cap);
-/* the Share logs note typed on the phone (the "/note" page, 140 characters at most): the latest sequence number; when
-   it is past `since`, the note is copied out */
-int  httpd_note(int since, char *out, size_t cap);
 /* the last playback link sent from the page ("Play on TV"): its number; out filled when newer than since */
 int  httpd_play_link(int since, char *out, size_t cap);
 /* how many times a code has been opened on a phone (the pages, not what they send): a
