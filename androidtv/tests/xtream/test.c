@@ -155,7 +155,29 @@ static void greek_kids(void) {
   release(&catalog);
 }
 
+const char *plat_asset_dir(void) { return "/assets"; }
+
+static void greek_star_logo(void) {
+  catalog.account = (XcAccount){.user="fixture-user", .pass="fixture-pass"};
+  const char *rows =
+    "[{\"stream_id\":1,\"name\":\"GR| STAR\",\"epg_channel_id\":\"Star.gr\"},"
+     "{\"stream_id\":2,\"num\":55,\"name\":\"GR| STAR HD\",\"stream_icon\":\"https://test.invalid/GREECENEW/STAR.png?x=1\"},"
+     "{\"stream_id\":3,\"name\":\"GR| START TV\",\"stream_icon\":\"https://test.invalid/GREECENEW/START.png\"},"
+     "{\"stream_id\":4,\"name\":\"UK| STAR HD\",\"stream_icon\":\"https://test.invalid/GREECENEW/STAR.png\"},"
+     "{\"stream_id\":5,\"name\":\"GR| STAR DRAMA\",\"stream_icon\":\"https://test.invalid/GREECENEW/STAR.png\"}]";
+  assert(channels(&catalog, rows, strlen(rows)));
+  assert(catalog.count == 4);
+  const XcChannel *c = catalog.channels;
+  assert(c->id == 2 && c->number == 55 && c->guide && c->epg_id == 1);
+  assert(!strcmp(c->logo, "file:///assets/guide/star-gr.png"));
+  assert(!strcmp(c[1].logo, "https://test.invalid/GREECENEW/START.png"));
+  assert(!strcmp(c[2].logo, "https://test.invalid/GREECENEW/STAR.png"));
+  assert(!strcmp(c[3].logo, "https://test.invalid/GREECENEW/STAR.png"));
+  release(&catalog);
+}
+
 int main(void) {
+  greek_star_logo();
   device_settings();
   hd_channels();
   greek_kids();

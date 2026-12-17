@@ -215,6 +215,25 @@ static void station_key(const XcChannel *ch, Station *s) {
   }
 }
 
+/* The GREECENEW feed serves START TV's badge for STAR.png too.
+   Keep the selected stream, guide and channel number intact. */
+static void correct_station_logo(XcChannel *ch) {
+  if (ch->region != 2 || !ch->logo) return;
+  const char suffix[] = "/GREECENEW/STAR.png";
+  size_t n = strcspn(ch->logo, "?#"), len = sizeof suffix - 1;
+  if (n < len || strncasecmp(ch->logo + n - len, suffix, len)) return;
+  Station station = {0};
+  station_key(ch, &station);
+  if (strcmp(station.key, "star")) return;
+  /* Official wordmark from https://www.star.gr/tv/Content/Media/logo.svg */
+  extern const char *plat_asset_dir(void);
+  char path[1100];
+  int written = snprintf(path, sizeof path, "file://%s/guide/star-gr.png", plat_asset_dir());
+  if (written < 0 || (size_t)written >= sizeof path) return;
+  free(ch->logo);
+  ch->logo = strdup(path);
+}
+
 static int by_station(const void *a, const void *b) {
   const Station *x = a, *y = b;
   if (x->region != y->region) return x->region - y->region;
@@ -298,6 +317,7 @@ static int finish_channels(XcCatalog *c) {
   }
   c->count = kept;
   prefer_hd(c);
+  for (int i = 0; i < c->count; ++i) correct_station_logo(&c->channels[i]);
   for (int i = 0; i < c->count; ++i)
     for (int j = 0; j < c->group_count; ++j)
       if (c->groups[j].id == c->channels[i].category) { ++c->groups[j].count; break; }

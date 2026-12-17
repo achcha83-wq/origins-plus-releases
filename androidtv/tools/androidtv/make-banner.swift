@@ -2,7 +2,7 @@
 //   res/drawable-xhdpi/banner.png       640x360  (the 320x180 dp app banner: Apps, Favourites, Google TV's Your apps)
 //   res/drawable-xxhdpi/banner.png      960x540  (4K launchers)
 //   res/drawable-nodpi/channel_logo.png 320x320  (the logo of the app's row on the home screen; HomeRows)
-//   res/mipmap-xxhdpi, xxxhdpi/ic_launcher.png 144, 192 (the icon, sharper on 4K launchers; xhdpi's 96 px stays)
+//   res/mipmap-{xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png 96, 144, 192 (square fallback with the ORIGINS+ caption)
 // Opaque, an indigo ground that stays visible on a black launcher, the mark and name large and kept clear of the edges
 // (Google TV rounds the corners and scales the focused banner up).   swift tools/androidtv/make-banner.swift
 import AppKit
@@ -51,11 +51,18 @@ let logoData = render(320, 320) { ctx, w, h in
   // the row's logo: the mark alone, full and centred on the ground's colour in a circle (launchers show it round or square)
   ground(ctx, w, h); mark(w / 2, h / 2, 236, caption: false)
 }
-// the app's icon at the TV densities above the one there (96 px): the mark alone on clear ground, as ic_launcher is
-func icon(_ px: Int) -> Data { return render(px, px) { _, w, h in mark(w / 2, h / 2, w * 0.84, caption: false) } }
+// The square tile has room for the wordmark below the play symbol. Keep the
+// entire lockup within the canvas, including the plus on the right.
+func icon(_ px: Int) -> Data {
+  render(px, px) { _, w, h in
+    let scale = w / 464
+    mark(w / 2, h / 2 + 44 * scale, 332 * scale, caption: true)
+  }
+}
 func put(_ d: Data, _ path: String) { let u = res.appendingPathComponent(path); try! FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try! d.write(to: u); print(path) }
 put(banner(1), "drawable-xhdpi/banner.png")
 put(banner(1.5), "drawable-xxhdpi/banner.png")
 put(logoData, "drawable-nodpi/channel_logo.png")
+put(icon(96), "mipmap-xhdpi/ic_launcher.png")
 put(icon(144), "mipmap-xxhdpi/ic_launcher.png")
 put(icon(192), "mipmap-xxxhdpi/ic_launcher.png")

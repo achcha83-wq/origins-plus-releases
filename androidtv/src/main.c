@@ -1,5 +1,6 @@
 /* The formatting is rough and I'm not going to bother. Pull requests that fix it are welcome; complaints without one help neither me nor the end user. */
 #include <stdint.h>
+#include "core/sbx.h"
 #include <math.h>
 /* Origins+, native. The window, the GL context, the frame loop; everything else is in
    core/, ui/ and screens/. */
@@ -273,6 +274,7 @@ int main(int argc, char **argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
 #endif
   gl_config(getenv("SB_GLCFG") ? atoi(getenv("SB_GLCFG")) : 0); /* 0 RGBA8, 1 RGB8 (no alpha), 2 RGB565: which surface the compositor takes without a copy */
+  sbx_load_local(plat_data_dir());
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
 #ifdef SB_ANDROIDTV
   { /* a start that dies in its first seconds (a TV whose driver refuses something new) leaves this mark behind: the next

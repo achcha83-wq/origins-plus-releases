@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.14
+## Download 1.2.15
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/tv.stremioorigin.iptv_1.2.14_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/tv.stremioorigin.iptv_1.2.15_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.14/Origins-Plus-1.2.14-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-SHA256.txt)
 
 ## First launch
 
@@ -22,6 +22,12 @@ A new installation starts without accounts, profiles, personal settings, playlis
 **All channels** is the default. To limit the guide on one device, choose **Channels → UK + Greece** in the Xtream Codes setup and select **Connect**. Other devices keep their own choice.
 
 The app stores IPTV credentials in a separate local file on your device. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
+
+## Encrypted profile sync
+
+Paired LG webOS, Android TV, Fire TV and Mac installations can sync profiles, supported preferences and secondary movie and series libraries through the same Stremio account. The app merges the profile list before applying preferences.
+
+Pairing requires a matching private `profile-sync.key` on each device. Signing in alone cannot restore these profiles on a new installation. Keep the key private and save a secure backup. The installation packages contain no pairing key. Each device keeps its own active profile, player settings, IPTV login and channel filter. Android mobile does not use this pairing method.
 
 ## Private problem reports
 
@@ -34,6 +40,8 @@ The app sends encrypted numeric diagnostics to the Origins+ maintainer. These co
 Cloudflare handles the connection and uses the network address for rate limiting. The inbox stores a random reference, an issue grouping hash, receipt time and encrypted data. Only the owner's Mac holds the decryption key. Reports disappear from the inbox after 30 days. Hourly cleanup removes expired records from the active database. Provider recovery backups can persist for a further period. When the free service reaches its limits, sending can fail. Playback is independent of reporting.
 
 ## Updates and source
+
+The [Apple Silicon build and pairing notes](macos/README.md) describe the local Mac build. There is no macOS installer in the release.
 
 Install the newer package for the same platform over your existing copy to keep its local settings. New builds appear on [Releases](https://github.com/achcha83-wq/origins-plus-releases/releases). You choose when to install them.
 

@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -44,7 +47,35 @@ static cJSON *noise_value(size_t n) { /* incompressible text of about n bytes */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "x", s); free(s); return o; }
 static size_t wire_step(const char *text) { size_t l = strlen(text), bytes = l * 3 / 4; return bytes - 2 - 12 - 16; }
 
+/* Run the paired-device cases separately so the test secret can still
+   exercise every account in the normal suite. */
+static void t_local_key(void) {
+  char dir[] = "/tmp/origins-pair-XXXXXX", path[128], link[128];
+  if (!mkdtemp(dir)) _exit(2);
+  snprintf(path, sizeof path, "%s/profile-sync.key", dir);
+  snprintf(link, sizeof link, "%s/alias", dir);
+  uint8_t data[68] = "OPK1";
+  sbc_sha256("paired", 6, data + 4);
+  if (!sb_random(data + 36, 32)) _exit(3);
+  if (sbx_load_local(dir)) _exit(4);
+  FILE *f = fopen(path, "wb");
+  if (!f || fwrite(data, 1, 68, f) != 68 || fclose(f)) _exit(5);
+  if (chmod(path, 0644) || sbx_load_local(dir)) _exit(6);
+  if (chmod(path, 0600) || rename(path, link) || symlink(link, path) || sbx_load_local(dir)) _exit(7);
+  if (unlink(path) || rename(link, path) || !sbx_load_local(dir) || !sbx_local()) _exit(8);
+  unlink(path); rmdir(dir);
+  if (sbx_account("other") || !sbx_account("paired") || sbx_account("other")) _exit(9);
+  char id[25]; sbx_id("profiles", id);
+  if (*id || !sbx_account("paired")) _exit(10);
+  _exit(0);
+}
+
 int main(void) {
+  pid_t pid = fork();
+  if (pid == 0) t_local_key();
+  int status = 0;
+  CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "key permissions, symlinks, account isolation and switching (%d)", status);
   t_hkdf(); t_gcm();
   { uint8_t a[32], b[32]; CHECK(sb_random(a, 32) && sb_random(b, 32) && memcmp(a, b, 32), "random source answers"); }
   /* a build without the secret: nothing */

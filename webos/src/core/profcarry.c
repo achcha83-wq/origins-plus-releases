@@ -112,6 +112,7 @@ typedef struct { char id[160]; double mt, got; } Seen;
 static Seen *seen; static int nseen, capseen;
 void profcarry_seen(const char *id, double mt) {
   if (!profcarry_on() || !id || strlen(id) >= 160) return;
+  if (sbx_local() && !strncmp(id, old_prefix(), 7)) return; /* no migration of a different build's data */
   for (int i = 0; i < nseen; i++) if (!strcmp(seen[i].id, id)) { seen[i].mt = mt; return; }
   if (nseen == capseen) { int c = capseen ? capseen * 2 : 64; Seen *n = realloc(seen, sizeof *n * (size_t)c); if (!n) return; seen = n; capseen = c; }
   snprintf(seen[nseen].id, sizeof seen[nseen].id, "%s", id); seen[nseen].mt = mt; seen[nseen].got = 0; nseen++; }
@@ -147,17 +148,32 @@ static Sent sent[24]; static int nsent; static unsigned listSent; static Uint32 
 /* what was last written, kept in the device's own store (root, not a person's) with the account it was for: a start
    with nothing changed writes nothing (else every start rewrote every entry, freshly sealed, and every device fetched
    them all again) */
-static void sent_load(void) { const cJSON *n = store_root_node("carrySent"), *u = cJSON_GetObjectItemCaseSensitive(n, "u"), *l = cJSON_GetObjectItemCaseSensitive(n, "l"), *m = cJSON_GetObjectItemCaseSensitive(n, "s"), *e;
+static void sent_load(void) { const cJSON *n = store_root_node(sbx_local() ? "pairedCarrySent" : "carrySent"), *u = cJSON_GetObjectItemCaseSensitive(n, "u"), *l = cJSON_GetObjectItemCaseSensitive(n, "l"), *m = cJSON_GetObjectItemCaseSensitive(n, "s"), *e;
   const char *me = sb_user_id(); if (!cJSON_IsString(u) || !me || strcmp(u->valuestring, me)) return; /* (another account's: written again) */
   if (cJSON_IsNumber(l)) listSent = (unsigned)l->valuedouble;
   cJSON_ArrayForEach(e, m) if (cJSON_IsNumber(e) && nsent < 24 && strlen(e->string) < sizeof sent[0].id) { snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", e->string); sent[nsent++].h = (unsigned)e->valuedouble; } }
 static void sent_save(void) { const char *me = sb_user_id(); if (!me) return; cJSON *n = cJSON_CreateObject(), *m = cJSON_CreateObject(); cJSON_AddStringToObject(n, "u", me); cJSON_AddNumberToObject(n, "l", listSent);
-  for (int i = 0; i < nsent; i++) cJSON_AddNumberToObject(m, sent[i].id, sent[i].h); cJSON_AddItemToObject(n, "s", m); store_root_set_node("carrySent", n); }
+  for (int i = 0; i < nsent; i++) cJSON_AddNumberToObject(m, sent[i].id, sent[i].h); cJSON_AddItemToObject(n, "s", m); store_root_set_node(sbx_local() ? "pairedCarrySent" : "carrySent", n); }
 static unsigned *slot(const char *id) { for (int i = 0; i < nsent; i++) if (!strcmp(sent[i].id, id)) return &sent[i].h; if (nsent == 24) return NULL; snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", id); sent[nsent].h = 0; return &sent[nsent++].h; }
 void profcarry_tick(void) {
   /* the opened entries, merged here (the store is the main thread's) */
-  { pthread_mutex_lock(&qmu); Res *r = res; res = NULL; pthread_mutex_unlock(&qmu); int t = 0;
-    while (r) { Res *nx = r->next; took = 0; take(r->name, r->v); t += took; cJSON_Delete(r->v); free(r); r = nx; }
+  { pthread_mutex_lock(&qmu);
+    /* Wait for the worker to open the complete response before merging it. */
+    Res *r = readsPending ? NULL : res;
+    if (r) res = NULL;
+    pthread_mutex_unlock(&qmu);
+    int t = 0;
+    /* The service can return preferences and library items before their
+       profiles. Always merge the list first, including on a fresh install. */
+    if (r && profcarry_on()) {
+      for (int first = 1; first >= 0; first--) {
+        for (Res *p = r; p; p = p->next) {
+          if ((!strcmp(p->name, nm_list())) != first) continue;
+          took = 0; take(p->name, p->v); t += took;
+        }
+      }
+    }
+    while (r) { Res *nx = r->next; cJSON_Delete(r->v); free(r); r = nx; }
     if (t) { CLOG("[carry] %d changes\n", t); profcarry_applied(); } }
   if (!profcarry_on() || !profiles_on() || !sb_signed_in()) return;
   { static char who[64]; const char *me = sb_user_id(); if (me && strcmp(who, me)) { snprintf(who, sizeof who, "%s", me); listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; gotOnce = 0; sent_load(); } } /* (this account's record, again when the account changes) */
@@ -186,6 +202,13 @@ void profcarry_tick(void) {
 /* an extra profile's library item changed: sent as main's would be (the library already sends at most once a minute a
    title, and at a pause, the close and the end: core/stremio.c lib_set_progress), sealed */
 void profcarry_lib_changed(const cJSON *item) {
-  if (!profcarry_on() || !store_person_on()) return; const cJSON *tid = cJSON_GetObjectItemCaseSensitive(item, "_id"); if (!cJSON_IsString(tid) || sb_hidden_id(tid->valuestring) || strlen(tid->valuestring) >= 100) return;
+  if (!profcarry_on() || !store_person_on()) return;
+  const cJSON *tid = cJSON_GetObjectItemCaseSensitive(item, "_id");
+  if (!cJSON_IsString(tid) || sb_hidden_id(tid->valuestring) || strlen(tid->valuestring) >= 100) return;
+  if (sbx_local()) {
+    const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item, "type"));
+    if (!type || (strcmp(type, "movie") && strcmp(type, "series")) ||
+        !strncmp(tid->valuestring, "xc:", 3) || strstr(tid->valuestring, "://")) return;
+  }
   char nm[200], iso[40]; snprintf(nm, sizeof nm, "%s%s:%s", nm_lib(), profiles_active(), tid->valuestring); iso_now(iso, sizeof iso);
   cJSON *w = cJSON_CreateArray(); add_write(w, nm, item, iso); submit(1, w); }

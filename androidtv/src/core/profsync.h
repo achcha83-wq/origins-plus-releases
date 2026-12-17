@@ -18,6 +18,9 @@ void   profsync_init(void);
 unsigned profsync_serial(void);                            /* changes whenever something that travels changed here (cheap: the carrier's trigger) */                                /* once, after the store: revisions kept for local changes */
 cJSON *profsync_bundle(const char *id);                    /* a profile's preferences (main's too), with their revisions */
 int    profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer); /* how many values changed here; *mineNewer set when this side holds something the bundle lacks or has older */
+/* Initial device-only choices are omitted from the encrypted account bundle until edited. */
+void   profsync_pair_local(const char *id, const cJSON *remote);
+void   profsync_filter_paired(cJSON *message);
 cJSON *profsync_message(void);                             /* {"t":"profiles","v":1,"list","prefs","active"}; NULL with one profile */
 /* a "profiles" message taken: the list merged, then each bundle; *reply: 1 when this side now holds something the
    sender lacks (answer with profsync_message), 0 when it learnt nothing new to tell (no answer: no ping-pong).

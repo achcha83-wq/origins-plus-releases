@@ -24,6 +24,19 @@ static int writable_dir(const char *d) {
   snprintf(p, sizeof p, "%s/.w%d", d, (int)getpid()); int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0600); if (fd < 0) return 0;
   close(fd); unlink(p); return 1;
 }
+/* An in-place webOS install can reset the permissions on saved files.
+   Restore owner-only access to the provider login before using the guide. */
+static void protect_provider_file(void) {
+  char path[1100];
+  snprintf(path, sizeof path, "%s/xtream.json", dataDir);
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return;
+  struct stat st;
+  if (!fstat(fd, &st) && st.st_uid == geteuid() && S_ISREG(st.st_mode) &&
+      st.st_nlink == 1 && (st.st_mode & 0777) != 0600)
+    fchmod(fd, 0600);
+  close(fd);
+}
 void plat_pre_init(const char *appId) {
   { char lp[256]; snprintf(lp, sizeof lp, "/tmp/%s.log", appId); FILE *f = freopen(lp, "w", stderr); /* the app's log, readable over ssh */
     if (!f) { snprintf(lp, sizeof lp, "/tmp/%s.%d.log", appId, (int)getuid()); f = freopen(lp, "w", stderr); } if (f) fchmod(fileno(f), 0600); /* /tmp is shared by every app: the log is ours alone */ /* /tmp is shared and sticky: a log left by another user (a root run) cannot be taken over */
@@ -57,6 +70,7 @@ void plat_pre_init(const char *appId) {
   fprintf(stderr, "[store] data in %s (uid %d)%s%s\n", dataDir, (int)getuid(), skipped[0] ? "; not usable:" : "", skipped);
   if (!strncmp(dataDir, "/tmp/", 5)) fprintf(stderr, "[store] warning: /tmp is RAM, the settings and the sign-in are lost when the TV restarts\n");
   if (geteuid() == 0) umask(0); /* started as root (a development run by hand): what it writes stays writable for the app as the TV runs it */
+  protect_provider_file();
   applog_start(dataDir); /* /tmp/<appid>.log keeps every line as before; the kept log (for Share logs) gets them scrubbed */
   /* the device, for logs */
   FILE *f = fopen("/var/run/nyx/os_info.json", "r"); char buf[8192] = ""; if (f) { size_t n = fread(buf, 1, sizeof buf - 1, f); buf[n] = 0; fclose(f); }

@@ -157,6 +157,21 @@ static void test_sync(void) {
   /* the derived keys never travel */
   { cJSON *b = profsync_bundle(id); CHECK(b && !cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(b, "k"), "enableNextVideo"), "derived keys stay home"); cJSON_Delete(b); }
   profiles_use(PROF_MAIN); wait_switch();
+  /* An existing device setting must neither disappear nor change other TVs at pairing. */
+  store_set("uiSound", "false");
+  cJSON *incoming = profsync_bundle("main");
+  cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetObjectItemCaseSensitive(incoming, "k"), "uiSound");
+  profsync_pair_local("main", incoming);
+  m = profsync_message(); profsync_filter_paired(m);
+  cJSON *outgoing = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "prefs"), "main");
+  CHECK(cJSON_Compare(incoming, outgoing, 1), "first paired push matches cloud preferences");
+  CHECK(!strcmp(store_get("uiSound", ""), "false"), "pairing retains local setting");
+  cJSON_Delete(m); cJSON_Delete(incoming);
+  store_set("uiSound", "true");
+  m = profsync_message(); profsync_filter_paired(m);
+  outgoing = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "prefs"), "main");
+  CHECK(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(outgoing, "k"), "uiSound"), "subsequent edit syncs");
+  cJSON_Delete(m);
   /* the library of an extra profile over the link */
   cJSON *items = cJSON_CreateArray();
   for (int i = 0; i < 60; i++) { cJSON *it = cJSON_CreateObject(); char t[32], mt[40]; snprintf(t, sizeof t, "tt%07d", i); snprintf(mt, sizeof mt, "2026-11-%02dT10:00:00.000Z", 1 + i % 28); cJSON_AddStringToObject(it, "_id", t); cJSON_AddStringToObject(it, "_mtime", mt); cJSON_AddStringToObject(it, "type", "movie"); cJSON_AddItemToArray(items, it); }
@@ -213,9 +228,17 @@ static void test_carry(void) {
     cJSON *payload = cJSON_CreateObject(); cJSON_AddNumberToObject(payload, "v", 1); cJSON_AddItemToObject(payload, "list", lst);
     cJSON *sealed = carry_wrap("profiles", payload, "2026-11-19T10:00:00.000Z"); cJSON_Delete(payload);
     const char *sid = cJSON_GetObjectItemCaseSensitive(sealed, "_id")->valuestring; profcarry_seen(sid, 2000); profcarry_fetch();
-    cJSON *items = cJSON_CreateArray(); cJSON_AddItemToArray(items, sealed); feed(items); cJSON_Delete(items);
+    cJSON *items = cJSON_CreateArray(); cJSON_AddItemToArray(items, sealed);
+    /* The worker queues results in reverse order. The library entry must
+       survive even if it reaches the merge ahead of the new profile. */
+    cJSON *movie = cJSON_Parse("{\"_id\":\"tt0000123\",\"_mtime\":\"2026-11-19T10:00:00.000Z\",\"type\":\"movie\"}");
+    cJSON_AddItemToArray(items, carry_wrap("lib:annannan:tt0000123", movie, "2026-11-19T10:00:00.000Z"));
+    cJSON_Delete(movie); feed(items); cJSON_Delete(items);
     for (int i = 0; i < 40 && !profiles_get("annannan"); i++) { profcarry_tick(); usleep(50 * 1000); } }
   CHECK(profiles_get("annannan") != NULL, "a sealed entry opened and merged");
+  { cJSON *meta = profsync_plib_meta("annannan");
+    CHECK(meta && cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(meta, "meta")) == 1, "first sync retains new profile library entries");
+    cJSON_Delete(meta); }
   /* another account's entry: not ours, never opened */
   { cJSON *pl2 = cJSON_CreateObject(); cJSON_AddStringToObject(pl2, "x", "y"); cJSON *e = carry_wrap("prefs:zz", pl2, "2026-11-19T10:00:00.000Z"); char eid2[32]; snprintf(eid2, sizeof eid2, "%s", cJSON_GetObjectItemCaseSensitive(e, "_id")->valuestring);
     sbx_account("someone-else"); CHECK(!sbx_is_ours(eid2) && !carry_unwrap(e, NULL, 0), "another account: not ours, does not open"); sbx_account("acct0007gggg"); cJSON_Delete(e); cJSON_Delete(pl2); }

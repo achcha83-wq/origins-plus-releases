@@ -1,0 +1,421 @@
+--- a/src/core/applog.c
++++ b/src/core/applog.c
+@@ -343,5 +343,7 @@
+ }
+ static unsigned platform_id(void) {
+-#if defined(SB_ANDROIDTV)
++#if defined(SB_MAC)
++  return 0;
++#elif defined(SB_ANDROIDTV)
+   return 2;
+ #elif defined(SB_PHONE)
+@@ -395,4 +397,5 @@
+ }
+ static int begin_report(int automatic,unsigned fault,unsigned site) {
++  if (!platform_id()) return 0; /* No macOS reporting code in this version. */
+   pthread_mutex_lock(&reportLock);
+   if (sending) { pthread_mutex_unlock(&reportLock); return 0; }
+--- a/src/core/p2p.c
++++ b/src/core/p2p.c
+@@ -99,5 +99,5 @@
+ static void lib_path(char *p, size_t cap) { char *base = SDL_GetBasePath();
+ #ifdef __APPLE__
+-  snprintf(p, cap, "%slibsbengine.dylib", base ? base : "");
++  snprintf(p, cap, "%s../Frameworks/libsbengine.dylib", base ? base : "");
+ #else
+   snprintf(p, cap, "%slibsbengine.so", base ? base : "");
+--- a/src/core/update.c
++++ b/src/core/update.c
+@@ -163,5 +163,5 @@
+      incompatible upstream installer or put GitHub tokens in the TV. */
+   if (!getenv("SB_UPD_GH")) {
+-    if (manual) toast("Install updates from Origins+ on GitHub", 3000, NULL);
++    if (manual) toast("Local Mac build. Updates require a new Mac build.", 3000, NULL);
+     return;
+   }
+--- a/src/core/xtream.c
++++ b/src/core/xtream.c
+@@ -469,5 +469,5 @@
+   if (!done) return 0;
+   error = job->error;
+-  if (!error && !save(&job->result.account)) error = "Could not save this account on the TV.";
++  if (!error && !save(&job->result.account)) error = "Could not save this account on this Mac.";
+   if (error) release(&job->result);
+   else {
+--- a/src/main.c
++++ b/src/main.c
+@@ -94,4 +94,5 @@
+ #include "screens/board.h"
+ #include "screens/login.h"
++#include "screens/xtguide.h"
+ #include "screens/detail.h"
+ #include "screens/similar.h"
+@@ -333,8 +334,28 @@
+     SDL_Event e; Uint32 tEv0 = SDL_GetTicks();
+     while (SDL_PollEvent(&e)) {
+-      if (getenv("SB_EVLOG") || frame < 120) if (e.type == SDL_QUIT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_WINDOWEVENT) fprintf(stderr, "[ev] type=%d%s sc=%d sym=%d win=%d\n", e.type, e.type == SDL_QUIT ? " QUIT" : "", e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.scancode : 0, e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.sym : 0, e.type == SDL_WINDOWEVENT ? e.window.event : 0);
+       if (e.type == SDL_QUIT) { fprintf(stderr, "[exit] SDL_QUIT\n"); app_quit(); }
+       else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) { int k = plat_map_key(&e.key);
+-        if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN) app_quit();
++        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
++          SDL_Keycode key = e.key.keysym.sym;
++          int cmd = (e.key.keysym.mod & KMOD_GUI) != 0;
++          if (cmd && (key == SDLK_q || key == SDLK_w)) { app_quit(); continue; }
++          if (cmd && key == SDLK_v && SDL_IsTextInputActive()) {
++            char *s = SDL_GetClipboardText();
++            if (s) { s[strcspn(s, "\r\n")] = 0; app_text(s); SDL_free(s); }
++            continue;
++          }
++          if (key == SDLK_ESCAPE && SCR == SCR_LOGIN && !app_overlay && !player_open()) {
++            if (SDL_IsTextInputActive()) app_key(K_UP, 1, 0);
++            else if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(win, 0);
++            continue;
++          }
++          if (key == SDLK_F11) {
++            SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
++            continue;
++          }
++          if (SDL_IsTextInputActive() && xt_active() && (k == K_OK || key == SDLK_TAB)) {
++            xt_finish_edit(); continue;
++          }
++        }
+         if (!k && e.type == SDL_KEYDOWN && SDL_IsTextInputActive() && (e.key.keysym.sym == SDLK_BACKSPACE || e.key.keysym.sym == SDLK_DELETE || e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE)) { app_text("\b"); continue; } /* (#113: the TV's on-screen keyboard's delete, typing: a character off, as the remote's Back does) */
+         if (k) app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
+@@ -347,8 +368,22 @@
+       else if (e.type == SDL_TEXTINPUT) app_text(e.text.text);
+       else if (script && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL)) {} /* a scripted run: the real mouse stays out */
+-      else if (e.type == SDL_MOUSEMOTION) { if (e.motion.x || e.motion.y) app_pointer_move(e.motion.x * SB_W / w, e.motion.y * SB_H / h); }
+-      else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { if (e.button.button == SDL_BUTTON_LEFT) app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, e.button.x * SB_W / w, e.button.y * SB_H / h); }
++      else if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
++        int move = e.type == SDL_MOUSEMOTION;
++        float x = move ? e.motion.x : e.button.x, y = move ? e.motion.y : e.button.y;
++        SDL_GetWindowSize(win, &w, &h);
++        float scale = fminf(w / SB_W, h / SB_H);
++        if (scale <= 0) continue;
++        x = (x - (w - SB_W*scale)/2) / scale;
++        y = (y - (h - SB_H*scale)/2) / scale;
++        if (move) app_pointer_move(x, y);
++        else if (e.button.button == SDL_BUTTON_LEFT) app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, x, y);
++        else if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN) app_back();
++      }
+       else if (e.type == SDL_MOUSEWHEEL) app_pointer_wheel((float)e.wheel.x, (float)e.wheel.y);
+-      else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { SDL_GL_GetDrawableSize(win, &dw, &dh); gfx_resize(dw, dh); }
++      else if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
++               e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED)) {
++        SDL_GL_GetDrawableSize(win, &dw, &dh);
++        if (dw > 0 && dh > 0) { gfx_resize(dw, dh); img_set_draw_scale(gfx_scale()); video_set_surface(dw, dh); }
++      }
+     }
+     Uint32 now = SDL_GetTicks(); float dt = (now - last) / 1000.0f, dtReal = dt; last = now; /* (dtReal: behind another app, the time as it went: #69) */
+@@ -478,8 +513,4 @@
+           tb >> 20, tn, pb >> 20, (unsigned)SCR < 8 ? SN[SCR] : "?", player_open() ? " · player" : "", asssubs_on() ? " · styled subtitles" : ""); img_log_stats(); } }
+     if (shot && frame == shotAt) { screenshot(shot, dw, dh); if (getenv("SB_SHOT_EXIT")) app_quit(); }
+-    if (frame % 60 == 0) { struct stat sst; if (!stat("/tmp/sb_shot_now", &sst) && !remove("/tmp/sb_shot_now")) { screenshot("/tmp/sb_shot.png", dw, dh); } }
+-    if (frame % 60 == 45) { struct stat sst; char vp[1200]; snprintf(vp, sizeof vp, "%s/sb_saver_now", plat_data_dir()); if (!stat(vp, &sst) && !remove(vp)) { extern void saver_preview(void); saver_preview(); } } /* development: the screensaver now, on a running TV app */
+-    if (frame % 60 == 15) { struct stat sst; char sp2[1200], so[1200]; snprintf(sp2, sizeof sp2, "%s/sb_shot_now", plat_data_dir()); if (!stat(sp2, &sst) && !remove(sp2)) { snprintf(so, sizeof so, "%s/sb_shot.png", plat_data_dir()); screenshot(so, dw, dh); } } /* development: a screenshot of a running TV app, into its data folder (its /tmp is its own) */
+-    if (frame % 60 == 30) { struct stat sst; char hp[1200]; snprintf(hp, sizeof hp, "%s/sb_hang_now", plat_data_dir()); if (!stat(hp, &sst) && !remove(hp)) { fprintf(stderr, "[dev] a 20 s freeze, to test its report (sb_hang_now)\n"); SDL_Delay(20000); } } /* development: a freeze on a running TV app (the file made over ssh in its data folder: the app is given no env there, and its /tmp is its own) */ /* development: a screenshot when that file appears (the TV has no capture of its own here) */
+   }
+   applog_heartbeat(0); /* (the watchdog stops watching: a long exit is no freeze) */
+--- a/src/platform/mac/plat_mac.c
++++ b/src/platform/mac/plat_mac.c
+@@ -1,4 +1,7 @@
+ /* The formatting is rough and I'm not going to bother. Pull requests that fix it are welcome; complaints without one help neither me nor the end user. */
+-/* The Mac preview: a window, keyboard keys standing in for the remote. */
++/* Finder build. Runtime data never belongs in the application bundle. */
++#include <sys/stat.h>
++#include <unistd.h>
++#include <errno.h>
+ #include "platform/plat.h"
+ #include "core/keys.h"
+@@ -10,19 +13,36 @@
+ static char assetDir[1024], dataDir[1024];
+ void plat_pre_init(const char *appId) { (void)appId;
+-  const char *a = getenv("SB_ASSETS"); snprintf(assetDir, sizeof assetDir, "%s", a ? a : "assets");
+-  const char *h = getenv("HOME"); snprintf(dataDir, sizeof dataDir, "%s/Library/Application Support/StremioOrigin", h ? h : "/tmp");
+-  char cmd[1200]; snprintf(cmd, sizeof cmd, "mkdir -p \"%s\"", dataDir); if (system(cmd)) {}
+-  applog_start(dataDir); /* the terminal keeps every line; the kept log gets them too */
++  umask(0077);
++  char *base = SDL_GetBasePath();
++  const char *home = getenv("HOME");
++  if (!base || !home || *home != '/' ||
++      snprintf(assetDir, sizeof assetDir, "%sassets", base) >= (int)sizeof assetDir ||
++      snprintf(dataDir, sizeof dataDir, "%s/Library/Application Support/Origins+", home) >= (int)sizeof dataDir) exit(1);
++  SDL_free(base);
++  struct stat st;
++  if ((mkdir(dataDir, 0700) && errno != EEXIST) || lstat(dataDir, &st) ||
++      !S_ISDIR(st.st_mode) || st.st_uid != getuid() || chmod(dataDir, 0700)) exit(1);
++  setenv("SB_SHOW", "1", 1);
++  setenv("SB_REAL_VIDEO", "1", 1);
++  SDL_SetHint(SDL_HINT_APP_NAME, "Origins+");
++  SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
+ }
+-void plat_post_window(SDL_Window *w) { (void)w; }
++void plat_post_window(SDL_Window *w) { SDL_SetWindowMinimumSize(w, 640, 360); }
+ const char *plat_asset_dir(void) { return assetDir; }
+ const char *plat_data_dir(void) { return dataDir; }
+ void plat_window_size(int *w, int *h, Uint32 *flags) {
+-  const char *s = getenv("SB_WINDOW"); int ww = 1280, hh = 720;
+-  if (s && sscanf(s, "%dx%d", &ww, &hh) == 2 && ww > 100 && hh > 100) {}
+-  *w = ww; *h = hh; *flags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
+-  if (!getenv("SB_SHOW")) *flags |= SDL_WINDOW_HIDDEN; /* the preview runs in the background (screenshots come from an offscreen picture); SB_SHOW=1 opens the window */
++  int units = 80;
++  SDL_Rect r;
++  if (!SDL_GetDisplayUsableBounds(0, &r)) {
++    units = SDL_min(units, SDL_min((r.w - 60) / 16, (r.h - 90) / 9));
++  }
++  units = SDL_max(40, units);
++  *w = units*16; *h = units*9;
++  *flags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE;
+ }
+ int plat_map_key(const SDL_KeyboardEvent *e) {
++  if (SDL_IsTextInputActive() && (e->keysym.sym == SDLK_BACKSPACE ||
++      e->keysym.sym == SDLK_SPACE || e->keysym.sym == SDLK_COMMA || e->keysym.sym == SDLK_PERIOD)) return K_NONE;
++  if (e->keysym.sym == SDLK_TAB) return (e->keysym.mod & KMOD_SHIFT) ? K_UP : K_DOWN;
+   switch (e->keysym.sym) {
+     case SDLK_LEFT: return K_LEFT; case SDLK_RIGHT: return K_RIGHT; case SDLK_UP: return K_UP; case SDLK_DOWN: return K_DOWN;
+@@ -36,5 +56,5 @@
+   }
+ }
+-const char *plat_device_name(void) { return "Mac preview"; }
++const char *plat_device_name(void) { return "macOS"; }
+-
++
+ int plat_text_input(void) { return getenv("SB_NO_TEXTINPUT") ? 0 : 1; } /* SB_NO_TEXTINPUT=1: preview the TV's own keyboard */
+--- a/src/platform/mac/video_mac_av.m
++++ b/src/platform/mac/video_mac_av.m
+@@ -143,10 +143,10 @@
+   if (!av_native(u) && ffbin("ffmpeg") && rx_server() > 0) {
+     snprintf(rxSrc, sizeof rxSrc, "%s", u); rxOn = 1; rxDur = 0; rxVc[0] = 0; rx_begin(0, 1); st = VID_LOADING;
+-    fprintf(stderr, "[video] mac: playing %s (through ffmpeg)\n", u); return; }
++    fprintf(stderr, "[video] mac: playing through ffmpeg\n"); return; }
+   NSString *s = [NSString stringWithUTF8String:u]; NSURL *url = s ? [NSURL URLWithString:s] : nil;
+   if (!url && s) url = [NSURL URLWithString:[s stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]]];
+   if (!url) { st = VID_ERROR; snprintf(err, sizeof err, "bad address"); return; }
+   start_item(url);
+-  st = VID_LOADING; fprintf(stderr, "[video] mac: playing %s\n", u);
++  st = VID_LOADING; fprintf(stderr, "[video] mac: playing natively\n");
+ }
+ void av_unload(void) { drop(); rx_stop(); }
+--- a/src/screens/login.c
++++ b/src/screens/login.c
+@@ -87,6 +87,13 @@
+   if (L.editing) {
+     if (k == K_BACK) { char *f = L.zone ? L.pass : L.email; size_t n = strlen(f); if (n) { n--; while (n && (f[n] & 0xc0) == 0x80) n--; f[n] = 0; } else { L.editing = 0; SDL_StopTextInput(); } return 1; }
+-    if (k == K_OK || k == K_DOWN) { L.editing = 0; SDL_StopTextInput(); L.zone = L.zone == 0 ? 1 : 2; return 1; }
+-    if (k == K_UP) { L.editing = 0; SDL_StopTextInput(); return 1; }
++    if (k == K_OK || k == K_DOWN) {
++      if (++L.zone == 2) { L.editing = 0; SDL_StopTextInput(); }
++      return 1;
++    }
++    if (k == K_UP) {
++      if (L.zone) --L.zone;
++      else { L.editing = 0; SDL_StopTextInput(); }
++      return 1;
++    }
+     return 1;
+   }
+@@ -113,5 +120,5 @@
+   float R = 550; gfx_alpha_tex(gfx_radial_tex(), cx - R, cy - R, 2 * R, 2 * R, col_alpha(c, peak * 0.55f)); /* a soft disc from a small texture: one cheap quad */
+ }
+-static void open_tv(int a, int b) { (void)a; (void)b; xt_open(0, NULL); }
++static void open_tv(int a, int b) { (void)a; (void)b; L.editing = 0; SDL_StopTextInput(); xt_open(0, NULL); }
+ static void zone_focus(int z, int b) { (void)b; if (L.zone != z) { if (L.editing) { L.editing = 0; SDL_StopTextInput(); osk_close(&L.osk); } L.zone = z; } }
+ static double glowT0 = -1; /* the glows' own clock: kept past signing in, the start screen carries them on */
+@@ -174,5 +181,5 @@
+     gfx_opacity_push(k2 < 0.004f ? 0.004f : k2); gfx_offset_push(0, 18 * (1 - k2));
+     text_draw(T("Or use email"), rtl ? fx + fW : fx, y, 40, 700, WHITE_A(255), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT); y += h2 + 22;
+-    for (int f = 0; f < 2; f++) { int foc = L.zone == f; const char *v = f ? L.pass : L.email; char shown[256]; if (f) { size_t n = 0; for (const char *p = v; *p; p++) if ((*p & 0xc0) != 0x80) n++; for (size_t i = 0; i < n && i < 120; i++) { shown[i * 3] = (char)0xe2; shown[i * 3 + 1] = (char)0x80; shown[i * 3 + 2] = (char)0xa2; } shown[(n < 120 ? n : 120) * 3] = 0; } else snprintf(shown, sizeof shown, "%s", v);
++    for (int f = 0; f < 2; f++) { int foc = L.zone == f; const char *v = f ? L.pass : L.email; char shown[384]; if (f) { size_t n = 0; for (const char *p = v; *p; p++) if ((*p & 0xc0) != 0x80) n++; for (size_t i = 0; i < n && i < 120; i++) { shown[i * 3] = (char)0xe2; shown[i * 3 + 1] = (char)0x80; shown[i * 3 + 2] = (char)0xa2; } shown[(n < 120 ? n : 120) * 3] = 0; } else snprintf(shown, sizeof shown, "%s", v);
+       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
+       hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
+@@ -193,5 +200,5 @@
+     gfx_scale_pop(); gfx_opacity_pop();
+   }
+-  if (!L.editing && !L.done) {
++  if (!L.done) {
+     hit_act(760, 971, 410, 70, open_tv, 0, 0);
+     gfx_circle(789, 1004, 12, RGB(69,142,255));
+--- a/src/screens/settings.c
++++ b/src/screens/settings.c
+@@ -232,6 +232,5 @@
+   if (av) { Setting *s = &supS[n++]; set_act(s, "__upd", st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()); s->raw = 1; }
+   { Setting *s = &supS[n++]; set_act(s, "__check", T("Check for updates"), ""); s->raw = 1; } /* (its answer comes as a toast) */
+-  set_act(&supS[n++], "__logs", "Report a problem", "");
+-  set_s(&supS[n++], "opAutoCrash", "Send crash and freeze reports", "Optional encrypted diagnostics to Origins+ on restart. Kept for 30 days.", OO, 2, "false");
++  /* macOS is not a registered reporting platform in this release. */
+   set_act(&supS[n++], "__discord", "Join our Discord", ""); /* Discord's mark beside it; OK: a card with its code (before the support row: that one takes the room left) */
+   set_s(&supS[n++], "nerdStats", "Stats for nerds", "", OO, 2, "false"); /* under it: the list scrolls to it */
+--- a/src/screens/xtguide.c
++++ b/src/screens/xtguide.c
+@@ -143,5 +143,4 @@
+ static void setup(void) {
+   G.draft = *xc_account();
+-  if (!G.draft.host[0]) strcpy(G.draft.host, "https://");
+   G.field = 0;
+   G.mode = FORM;
+@@ -179,4 +178,5 @@
+   }
+   if (app_overlay == &overlay) app_overlay = NULL;
++  if (G.osk.open) SDL_StopTextInput();
+   xc_cancel();
+   free(G.rows);
+@@ -233,4 +233,6 @@
+   char *buf = input(&cap);
+   if (!strcmp(s, "\b")) osk_key(&G.osk, K_BACK, buf, cap);
++  else if (G.mode == FORM && G.field == SERVER && strlen(s) < cap &&
++           (!strncmp(s, "https://", 8) || !strncmp(s, "http://", 7))) strcpy(buf, s);
+   else if ((unsigned char)*s >= 32 && strlen(buf) + strlen(s) < cap) strcat(buf, s);
+ }
+@@ -238,5 +240,5 @@
+ int xt_back(void) {
+   if (G.osk.open) {
+-    osk_close(&G.osk);
++    osk_close(&G.osk); SDL_StopTextInput();
+     if (G.mode == SEARCH) G.mode = GUIDE;
+     else {
+@@ -298,5 +300,5 @@
+       strcpy(G.editing, G.query);
+       G.mode = SEARCH;
+-      osk_open(&G.osk);
++      osk_open(&G.osk); SDL_StartTextInput();
+       break;
+     case SETTINGS: setup(); break;
+@@ -342,5 +344,25 @@
+     size_t cap;
+     snprintf(G.before, sizeof G.before, "%s", input(&cap));
+-    osk_open(&G.osk);
++    osk_open(&G.osk); SDL_StartTextInput();
++  }
++}
++
++void xt_finish_edit(void) {
++  if (!G.osk.open) return;
++  size_t cap;
++  char *buf = input(&cap);
++  osk_close(&G.osk); SDL_StopTextInput();
++  if (G.mode == SEARCH) {
++    size_t len = strlen(G.editing);
++    while (len && G.editing[len-1] == ' ') G.editing[--len] = 0;
++    strcpy(G.query, G.editing);
++    G.mode = GUIDE;
++    G.tab = G.firstTab = ALL;
++    filter(-1);
++    G.zone = G.n ? ROWS : TOP;
++  } else {
++    if (G.field == SERVER && strcmp(buf, G.before)) memset(G.draft.pass, 0, sizeof G.draft.pass);
++    memset(G.before, 0, sizeof G.before);
++    ++G.field;
+   }
+ }
+@@ -355,20 +377,5 @@
+     char *buf = input(&cap);
+     int result = osk_key(&G.osk, k, buf, cap);
+-    if (result == 2 || (!result && k == K_UP)) {
+-      osk_close(&G.osk);
+-      if (G.mode == SEARCH) {
+-        size_t len = strlen(G.editing);
+-        while (len && G.editing[len-1] == ' ') G.editing[--len] = 0;
+-        strcpy(G.query, G.editing);
+-        G.mode = GUIDE;
+-        G.tab = G.firstTab = ALL;
+-        filter(-1);
+-        G.zone = G.n ? ROWS : TOP;
+-      } else {
+-        if (G.field == SERVER && strcmp(buf, G.before)) memset(G.draft.pass, 0, sizeof G.draft.pass);
+-        memset(G.before, 0, sizeof G.before);
+-        ++G.field;
+-      }
+-    }
++    if (result == 2 || (!result && k == K_UP)) xt_finish_edit();
+     return 1;
+   }
+@@ -460,5 +467,5 @@
+     panel(x, 275, w, 82, 16, 1);
+     label(G.editing[0] ? G.editing : "Channel name or number", x+24, 298, w-48, 29, 500, WHITE);
+-    label("Choose Done to search    ·    Back to cancel", x, 392, w, 24, 500, MUTED);
++    label("Press Return to search    ·    Esc to cancel", x, 392, w, 24, 500, MUTED);
+   } else {
+     const char *names[] = { "Server URL", "Username", "Password", "Playlist name", "Channels", "Connect", "Remove account" };
+@@ -466,5 +473,5 @@
+     int editing = G.osk.open ? G.field : -1;
+     const char *values[] = {
+-      xc_configured() && editing != SERVER ? mask : G.draft.host,
++      xc_configured() && editing != SERVER ? mask : G.draft.host[0] ? G.draft.host : "https://…",
+       xc_configured() && editing != USER ? mask : G.draft.user,
+       G.draft.pass[0] ? mask : "", G.draft.label,
+@@ -473,5 +480,5 @@
+     float top = G.osk.open ? 48 : 150;
+     label("Xtream Codes", x, top, w, 52, 780, WHITE);
+-    label("Saved on this TV only   ·   Select Connect to apply", x, top+75, w, 26, 500, MUTED);
++    label("Saved on this Mac only   ·   Select Connect to apply", x, top+75, w, 26, 500, MUTED);
+     for (int i = 0; i <= (G.osk.open ? LABEL : xc_configured() ? FORGET : CONNECT); ++i) {
+       float y = top+144+i*86;
+@@ -488,8 +495,8 @@
+       if (!G.osk.open) hit_add(x, y, w, 74, focus, NULL, 0, i);
+     }
+-    if (!G.osk.open) label(G.message ? G.message : "OK to edit or switch    ·    Back to cancel", x, 914, w+200, 24, 500, G.message ? RGB(255,169,150) : MUTED);
++    if (!G.osk.open) label(G.message ? G.message : "Return to edit or switch    ·    Esc to cancel", x, 914, w+200, 24, 500, G.message ? RGB(255,169,150) : MUTED);
+   }
+   if (G.osk.open) {
+-    label("Shift for capitals and symbols    ·    Back to cancel", x+22, 556, w, 23, 500, MUTED);
++    label("Type or paste with Command-V    ·    Return to save    ·    Esc to cancel", x+22, 556, w, 23, 500, MUTED);
+     osk_draw_pointer(&G.osk, 544, 626, 832, focus_key);
+   }
+--- a/src/screens/xtguide.h
++++ b/src/screens/xtguide.h
+@@ -7,4 +7,5 @@
+ void xt_close(void);
+ int xt_key(int k);
++void xt_finish_edit(void);
+ int xt_back(void);
+ void xt_draw(void);
+--- a/src/ui/gfx.c
++++ b/src/ui/gfx.c
+@@ -137,5 +137,12 @@
+   return 1;
+ }
+-void gfx_resize(int w, int h) { surfW = w; surfH = h; scl = (float)w / SB_W; glViewport(0, 0, w, h); }
++/* The TV canvas stays 16:9 even in a tall window. Render targets have their own origin. */
++static int viewX, viewY;
++void gfx_resize(int w, int h) {
++  scl = fminf(w / SB_W, h / SB_H);
++  surfW = lroundf(SB_W*scl); surfH = lroundf(SB_H*scl);
++  viewX = (w - surfW)/2; viewY = (h - surfH)/2;
++  glViewport(viewX, viewY, surfW, surfH);
++}
+ float gfx_scale(void) { return scl; }
+ int gfx_draw_calls(void) { return drawCalls; }
+@@ -198,5 +205,5 @@
+   if (nclip) { int x = (int)floorf(curClip.x * scl), y = (int)floorf(curClip.y * scl), w = (int)ceilf((curClip.x + curClip.w) * scl) - x, h = (int)ceilf((curClip.y + curClip.h) * scl) - y;
+     if (w < 0) w = 0; if (h < 0) h = 0;
+-    glEnable(GL_SCISSOR_TEST); glScissor(x, surfH - y - h, w, h); }
++    glEnable(GL_SCISSOR_TEST); glScissor(x + (curFbo == screenFbo ? viewX : 0), surfH - y - h + (curFbo == screenFbo ? viewY : 0), w, h); }
+   else glDisable(GL_SCISSOR_TEST);
+ }
+@@ -213,5 +220,17 @@
+   if (!noClear) glClear(GL_COLOR_BUFFER_BIT);
+ }
+-void gfx_end(void) { gfx_flush(); glDisable(GL_SCISSOR_TEST); }
++void gfx_end(void) {
++  gfx_flush();
++  if (viewX || viewY) {
++    glEnable(GL_SCISSOR_TEST);
++    glClearColor(0, 0, 0, 1);
++    int w = surfW + 2*viewX + 1, h = surfH + 2*viewY + 1;
++    glScissor(0, 0, viewX, h); glClear(GL_COLOR_BUFFER_BIT);
++    glScissor(viewX + surfW, 0, viewX + 1, h); glClear(GL_COLOR_BUFFER_BIT);
++    glScissor(0, 0, w, viewY); glClear(GL_COLOR_BUFFER_BIT);
++    glScissor(0, viewY + surfH, w, viewY + 1); glClear(GL_COLOR_BUFFER_BIT);
++  }
++  glDisable(GL_SCISSOR_TEST);
++}
+-
++
+ /* ---- quads ------------------------------------------------------------------------------- */
+@@ -549,5 +568,5 @@
+   #define saved savedS[sd]
+   saved.on = 0; tgtOn = sd > 0; fadeOff = sd > 0;
+-  glBindFramebuffer(GL_FRAMEBUFFER, saved.fbo); curFbo = saved.fbo; surfW = saved.surfW; surfH = saved.surfH; scl = saved.scl; glViewport(0, 0, surfW, surfH);
++  glBindFramebuffer(GL_FRAMEBUFFER, saved.fbo); curFbo = saved.fbo; surfW = saved.surfW; surfH = saved.surfH; scl = saved.scl; glViewport(curFbo == screenFbo ? viewX : 0, curFbo == screenFbo ? viewY : 0, surfW, surfH);
+   nclip = saved.nclip; nopac = saved.nopac; noff = saved.noff; nsc = saved.nsc; curOpac = saved.curOpac; curOx = saved.curOx; curOy = saved.curOy;
+   curSx = saved.curSx; curSy = saved.curSy; curSox = saved.curSox; curSoy = saved.curSoy; curClip = saved.curClip;

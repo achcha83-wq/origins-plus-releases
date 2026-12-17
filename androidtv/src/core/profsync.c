@@ -94,6 +94,44 @@ int profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer) {
     cJSON_ArrayForEach(e, s.t) if (e->string && !strncmp(e->string, KF[f].pre, pl) && rev_get(id, e->string, NULL) > 0 && !cJSON_GetObjectItemCaseSensitive(fo, e->string + pl)) mine = 1; }
   src_close(&s); if (mineNewer && mine) *mineNewer = 1; if (ch) serial++; return ch; }
 
+/* Pairing an existing TV must not change other devices' defaults. Remember
+   the revisions of preferences found only on this device at first pairing.
+   Keep the values in place. A later edit gets a new revision and syncs. */
+void profsync_pair_local(const char *id, const cJSON *remote) {
+  cJSON *p = store_root_node("profiles");
+  const cJSON *incoming = cJSON_GetObjectItemCaseSensitive(remote, "k");
+  if (!p || !id || !cJSON_IsObject(incoming)) return;
+  cJSON *all = cJSON_GetObjectItemCaseSensitive(p, "pairedLocal");
+  if (cJSON_GetObjectItemCaseSensitive(all, id)) return;
+  cJSON *local = profsync_bundle(id);
+  if (!local) return;
+  if (!all) all = cJSON_AddObjectToObject(p, "pairedLocal");
+  cJSON *held = cJSON_AddObjectToObject(all, id);
+  const cJSON *entry;
+  cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(local, "k")) {
+    if (!cJSON_GetObjectItemCaseSensitive(incoming, entry->string))
+      cJSON_AddNumberToObject(held, entry->string, cJSON_GetArrayItem(entry, 1)->valuedouble);
+  }
+  cJSON_Delete(local);
+  store_root_set_node("profiles", p);
+}
+
+void profsync_filter_paired(cJSON *message) {
+  const cJSON *all = cJSON_GetObjectItemCaseSensitive(store_root_node("profiles"), "pairedLocal");
+  const cJSON *profile, *entry;
+  cJSON *prefs = cJSON_GetObjectItemCaseSensitive(message, "prefs");
+  cJSON_ArrayForEach(profile, all) {
+    cJSON *bundle = cJSON_GetObjectItemCaseSensitive(prefs, profile->string);
+    cJSON *keys = cJSON_GetObjectItemCaseSensitive(bundle, "k");
+    cJSON_ArrayForEach(entry, profile) {
+      const cJSON *value = cJSON_GetObjectItemCaseSensitive(keys, entry->string);
+      const cJSON *revision = cJSON_GetArrayItem(value, 1);
+      if (cJSON_IsNumber(revision) && revision->valuedouble == entry->valuedouble)
+        cJSON_DeleteItemFromObjectCaseSensitive(keys, entry->string);
+    }
+  }
+}
+
 /* ---- the message ---- */
 cJSON *profsync_message(void) {
   if (!profiles_on()) return NULL;
