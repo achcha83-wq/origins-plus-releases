@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.15
+## Download 1.2.16
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/tv.stremioorigin.iptv_1.2.15_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.16/tv.stremioorigin.iptv_1.2.16_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.16/Origins-Plus-1.2.16-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.16/Origins-Plus-1.2.16-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.16/Origins-Plus-1.2.16-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.15/Origins-Plus-1.2.15-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.16/Origins-Plus-1.2.16-SHA256.txt)
 
 ## First launch
 
@@ -28,6 +28,10 @@ The app stores IPTV credentials in a separate local file on your device. Use **R
 Paired LG webOS, Android TV, Fire TV and Mac installations can sync profiles, supported preferences and secondary movie and series libraries through the same Stremio account. The app merges the profile list before applying preferences.
 
 Pairing requires a matching private `profile-sync.key` on each device. Signing in alone cannot restore these profiles on a new installation. Keep the key private and save a secure backup. The installation packages contain no pairing key. Each device keeps its own active profile, player settings, IPTV login and channel filter. Android mobile does not use this pairing method.
+
+## Live TV startup
+
+On LG and Mac, selecting a channel while its preview loads continues the same stream. A failed first connection retries once after a short pause. Press Back to leave the player.
 
 ## Private problem reports
 

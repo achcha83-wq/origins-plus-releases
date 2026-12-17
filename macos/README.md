@@ -23,3 +23,7 @@ Paired Origins+ installations exchange encrypted profile records through the sig
 A pairing uses the same private `profile-sync.key` in each installation's data directory. Its binary contents are the four bytes `OPK1`, the SHA-256 digest of the Stremio user ID and 32 random bytes. The file must belong to the app user with mode 0600. On webOS an initial transfer from the developer account can use mode 0640 and the app's group. The app claims that file on first launch. Builds with a built-in sync secret skip local pairing.
 
 Keep the key out of packages, Git, logs and support reports. A fresh installation needs the original key and a matching login. Generating another key creates a separate set of encrypted entries. Losing every copy prevents recovery of the paired entries. The standard Stremio client does not interpret them as profiles.
+
+## Live TV startup check
+
+With FFmpeg and libx264 installed, run `python3 macos/tests/live_start.py "/path/to/Origins+.app"` from the repository root. Leave the test window alone during playback. It uses a temporary home, a generated test pattern and a local provider that counts connections. It checks selection before and during preview, a busy provider and a persistent failure.

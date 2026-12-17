@@ -19,8 +19,8 @@ android {
         applicationId 'app.stremioorigin.phone.iptv'
         minSdk 24
         targetSdk 35
-        versionCode 10215 /* x*10000 + y*100 + z: always above the last (the train: 1.2) */
-        versionName '1.2.15'
+        versionCode 10216 /* x*10000 + y*100 + z: always above the last (the train: 1.2) */
+        versionName '1.2.16'
     }
 
     compileOptions {

@@ -1,4 +1,5 @@
 #include "core/xtream.h"
+#include "core/away.h"
 #include "core/taste.h"
 #include "screens/player.h"
 #include "core/traktwatch.h"
@@ -149,6 +150,7 @@ static struct {
   int nextTried; struct { unsigned tok; int done, has; double bs, until; char vid[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; Stream best; } nx;
   int ended; double endGoAt; double metaRetryAt; int wrong; /* 1: what plays is not the file this place was kept in (wrong_file), -1: it is, 0: not known yet */
   /* the paused screensaver, the file size, the picture size */
+  int xcStarting; double xcRetryAt; /* one retry before the channel first plays */
   double liveT0, steadyAt; /* the first frame came / playing steadily since */ double vidAt; /* the stream asked for (a channel with no picture 12 s on: its next stream) */
   int ssOn; double ssAt, ssCheckAt, lastAct; double size; char sizeTxt[24]; unsigned sizeTok; int httpSt, sizeAns, canNext; double errAt; int lastVw, lastVh; double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown; float hvP; Mo hvA;
@@ -249,6 +251,28 @@ static int live_reload(const char *why) {
   video_load(P.altTried && P.alt[0] ? P.alt : P.url); if (P.liveStream) video_set_live(1); P.errAt = 0;
   return 1;
 }
+/* The previous provider session can still be closing. Release the decoder
+   before waiting. This timer belongs to P, so Back or a new tune cancels it. */
+static int xc_start_retry(VidState state, double now) {
+  if (!P.xcStarting || !P.open || P.closing || P.failed || P.live || !P.started) return 0;
+  if (!P.xcRetryAt) {
+    if (state != VID_ERROR && state != VID_ENDED &&
+        (!P.vidAt || now - P.vidAt <= 12 || video_live())) return 0;
+    video_unload();
+    P.vidAt = P.liveT0 = P.steadyAt = P.errAt = 0;
+    P.xcRetryAt = now + 1.5;
+    fprintf(stderr, "[player] IPTV startup interrupted, retrying once\n");
+  }
+  if (now >= P.xcRetryAt && !app_behind()) {
+    P.xcStarting = 0;
+    P.xcRetryAt = 0;
+    P.vidAt = now;
+    video_load(P.url);
+    video_set_live(1);
+  }
+  return 1;
+}
+
 static void live_probe(void) { if (!P.isHls || P.isTrailer) return; liveDepth = 0; snprintf(liveBase, sizeof liveBase, "%s", P.url); net_get(P.url, on_live_pl, (void *)(uintptr_t)++liveTok); }
 
 /* ---- the art screen: the title's logo breathing over its cover, a loading line, a status ---- */
@@ -2185,6 +2209,7 @@ static void dts_defer_tick(void) {
 }
 static void start_video(void) {
   int xtream = xc_matches(P.id);
+  P.xcStarting = xtream; P.xcRetryAt = 0;
   P.vidAt = now_(); P.started = 1; P.isTrailer = !strcmp(P.type, "other"); P.isHls = strstr(P.url, ".m3u8") != NULL;
   { extern void best_ctx(void); best_ctx(); p2p_storage_ctx(); } /* (the reports' "tv" and "storage" lines, written when they changed: every summary has them) */
   relay_drop(); if (!P.adopt && !P.isHls && !P.isTrailer && !P.isP2p && !strncmp(P.url, "http", 4) && strncmp(P.url, "http://127.0.0.1", 16) && relay_wanted() && hproxy_tap_url(P.url, NULL, NULL, P.relay, sizeof P.relay)) fprintf(stderr, "[player] through the app's relay (subtitles from the film's own bytes)\n"); else P.relay[0] = 0; P.liveStream = P.hlsVod = 0; liveTok++; for (int i = 0; i < LIVE_RELOADS; i++) liveRe[i] = -1e9;
@@ -2316,7 +2341,7 @@ float player_page_alpha(void) { return growAt > 0 ? 1 - grow_k() : shrinkAt > 0 
    corner pill says it), and the new picture fades up out of black once it runs; a switch that finds nothing fades
    the old one back */
 static int zapOn, zapDown; static float zapF;
-void player_zap_begin(void) { if (P.open && P.live && !P.closing) { zapOn = 1; zapDown = 0; } }
+void player_zap_begin(void) { P.xcStarting = 0; if (P.open && P.live && !P.closing) { zapOn = 1; zapDown = 0; } }
 void player_zap_end(void) { zapOn = 0; }
 static void zap_shade(void) {
   float dt = app_dt(); if (zapOn) { if (!P.live) zapDown = 1; else if (zapDown) zapOn = 0; } /* (the new picture runs: up it comes) */
@@ -2777,6 +2802,7 @@ void player_tick(float dt) {
   close_step(); if (P.closing) return;
   if (P.resolving) { const char *st = p2p_status(); if (strcmp(st, status)) set_status(st); return; } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
+  if (P.xcStarting && xc_start_retry(vs, now_())) return;
   /* Trakt: what plays, every frame (it decides when to tell; trailers and live broadcasts never) */
   if (!P.isTrailer && !live_bcast() && !wrong_file()) { int ep = episodic(); ScrobbleItem si = { P.type, P.id, P.name, P.year, ep ? P.season : -1, ep ? P.episode : -1 };
     scrobble_player(&si, vs == VID_PLAYING && video_live() ? 1 : paused() ? 2 : 0, video_time(), dur()); }
@@ -2837,7 +2863,7 @@ void player_tick(float dt) {
   if (!P.live && P.started && video_live()) { /* (P.started: this title's own stream asked for, as start_video says; before it, a picture still running is another's: Home's trailer while the best stream is chosen) */
     if (!P.liveT0) { P.liveT0 = now_(); P.steadyAt = 0; apply_aspect(); try_resume(); auto_audio(); load_emb_tracks(); }
     int steady = (video_state() == VID_PLAYING || paused()) && !video_settling(); if (!steady) P.steadyAt = 0; else if (!P.steadyAt) P.steadyAt = now_();
-    if ((P.steadyAt && now_() - P.steadyAt > (P.quiet ? 0.06 : 0.35)) || now_() - P.liveT0 > 15) { /* (a channel switched to: up at its first frames) */ P.live = 1; pg_ask(); if (live_title()) { live_reach_set(P.id, 1); live_found_keep(P.id, &P.st); } /* (a channel: it really plays; its stream kept as the one that does) */ if (!live_title() && !P.isTrailer) { char raw[1100]; snprintf(raw, sizeof raw, "%s %s", P.sname, P.st.filename); best_fmt_played(best_fmt_of(raw)); } /* (a format that plays here: its refusals forgotten) */ fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0); ctx_playing(); /* (what plays, for a crash report: never its title) */ if (resumeMsg[0]) { toast(resumeMsg, 2500, NULL); resumeMsg[0] = 0; }
+    if ((P.steadyAt && now_() - P.steadyAt > (P.quiet ? 0.06 : 0.35)) || now_() - P.liveT0 > 15) { /* (a channel switched to: up at its first frames) */ P.live = 1; P.xcStarting = 0; pg_ask(); if (live_title()) { live_reach_set(P.id, 1); live_found_keep(P.id, &P.st); } /* (a channel: it really plays; its stream kept as the one that does) */ if (!live_title() && !P.isTrailer) { char raw[1100]; snprintf(raw, sizeof raw, "%s %s", P.sname, P.st.filename); best_fmt_played(best_fmt_of(raw)); } /* (a format that plays here: its refusals forgotten) */ fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0); ctx_playing(); /* (what plays, for a crash report: never its title) */ if (resumeMsg[0]) { toast(resumeMsg, 2500, NULL); resumeMsg[0] = 0; }
       { static int tr; const char *e = getenv("SB_PLAY_TRAY"); if (e && !tr) { tr = 1; open_tray(!strcmp(e, "src") ? 2 : !strcmp(e, "eps") ? 1 : !strcmp(e, "aud") ? 3 : 4); } } } } /* (development: SB_PLAY_TRAY=src|eps|aud|subs opens that tray once the picture runs, for pictures of it) */
   if (!video_live()) P.liveT0 = 0;
   if (P.live && !P.skipsAsked && dur() > 0) load_skips(); /* once the length is known: segments are checked against it */

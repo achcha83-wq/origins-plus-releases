@@ -8,6 +8,7 @@
 #import <CoreVideo/CoreVideo.h>
 #include <OpenGL/gl.h>
 #include "core/video.h"
+#include "core/hproxy.h"
 #include "ui/gfx.h"
 #include <stdio.h>
 #include <string.h>
@@ -95,6 +96,10 @@ static int capture(char *const argv[], char *out, size_t cap) {
   size_t k = 0; ssize_t m; while (r == 0 && k + 1 < cap && (m = read(fd[0], out + k, cap - 1 - k)) > 0) k += (size_t)m; out[k] = 0; close(fd[0]); if (r == 0) waitpid(p, NULL, 0); return r; }
 static void *rx_job(void *a) {
   RxJob *j = a; char vc[32] = ""; double dur = 0;
+  /* ffprobe would open a separate live session before ffmpeg. Let the
+     demuxer identify a TV stream from the same connection used for playback. */
+  int live = hproxy_is_live_url(j->src);
+  if (live) j->probe = 0;
   if (j->probe) { const char *fp = ffbin("ffprobe"); char o[2048] = "";
     if (fp) { char *av[] = { (char *)fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name:format=duration", "-of", "default=nw=1", j->src, NULL }; capture(av, o, sizeof o); }
     char *x = strstr(o, "codec_name="); if (x) sscanf(x + 11, "%31[^\n]", vc); x = strstr(o, "duration="); if (x) dur = atof(x + 9); }
@@ -107,11 +112,12 @@ static void *rx_job(void *a) {
     av[n++] = "/bin/sh"; av[n++] = "-c"; av[n++] = "P=$1; shift; \"$@\" & C=$!; while kill -0 $P 2>/dev/null && kill -0 $C 2>/dev/null; do sleep 1; done; kill -9 $C 2>/dev/null"; av[n++] = "sh"; av[n++] = ppid;
     av[n++] = (char *)ff; av[n++] = "-nostdin"; av[n++] = "-loglevel"; av[n++] = "error"; av[n++] = "-y";
     if (!strncmp(j->src, "http", 4)) { av[n++] = "-reconnect"; av[n++] = "1"; av[n++] = "-reconnect_streamed"; av[n++] = "1"; av[n++] = "-reconnect_delay_max"; av[n++] = "5"; }
+    if (live) { av[n++] = "-analyzeduration"; av[n++] = "1000000"; }
     if (j->ss > 0) { av[n++] = "-ss"; av[n++] = ss; }
     av[n++] = "-i"; av[n++] = j->src; av[n++] = "-map"; av[n++] = "0:v:0"; av[n++] = "-map"; av[n++] = "0:a:0?"; av[n++] = "-c:v"; av[n++] = "copy";
     if (hevc) { av[n++] = "-tag:v"; av[n++] = "hvc1"; }
     av[n++] = "-c:a"; av[n++] = "aac"; av[n++] = "-ac"; av[n++] = "2"; av[n++] = "-b:a"; av[n++] = "192k";
-    av[n++] = "-f"; av[n++] = "hls"; av[n++] = "-hls_time"; av[n++] = "4"; av[n++] = "-hls_list_size"; av[n++] = "0"; av[n++] = "-hls_playlist_type"; av[n++] = "event";
+    av[n++] = "-f"; av[n++] = "hls"; av[n++] = "-hls_time"; av[n++] = live ? "2" : "4"; av[n++] = "-hls_list_size"; av[n++] = "0"; av[n++] = "-hls_playlist_type"; av[n++] = "event";
     av[n++] = "-hls_segment_type"; av[n++] = "fmp4"; av[n++] = "-hls_flags"; av[n++] = "independent_segments+temp_file"; av[n++] = "-hls_segment_filename"; av[n++] = seg; av[n++] = pl8; av[n] = NULL;
     posix_spawnattr_t at; posix_spawnattr_init(&at); posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP); posix_spawnattr_setpgroup(&at, 0);
     pid_t p = 0; if (ff && posix_spawn(&p, "/bin/sh", NULL, &at, av, environ) == 0) rxPid = p; posix_spawnattr_destroy(&at);

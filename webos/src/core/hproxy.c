@@ -405,6 +405,21 @@ void hproxy_tap_set(const char *localUrl, const HpTapOps *ops, void *ud) { unsig
   pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id && ents[i].own) { ent_untap(&ents[i]); if (ops && ud) { ents[i].tap = ops; ents[i].tapUd = ud; ops->ref(ud, 1); } } pthread_mutex_unlock(&mu); }
 void hproxy_tap_off(const char *localUrl) { unsigned id; const char *p = localUrl ? strstr(localUrl, "/s/") : NULL; if (!p || sscanf(p, "/s/%u", &id) != 1) return;
   pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id) ent_untap(&ents[i]); pthread_mutex_unlock(&mu); }
+/* Identify our live relay without inspecting or exposing the provider URL. */
+int hproxy_is_live_url(const char *localUrl) {
+  int p, end = 0, live = 0;
+  unsigned id;
+  if (!localUrl || sscanf(localUrl, "http://127.0.0.1:%d/s/%u/%n", &p, &id, &end) != 2 ||
+      !end || !id) return 0;
+  pthread_mutex_lock(&mu);
+  if (p == port) {
+    for (int i = 0; i < NENT; ++i)
+      if (ents[i].id == id && ents[i].live) { live = 1; break; }
+  }
+  pthread_mutex_unlock(&mu);
+  return live;
+}
+
 void hproxy_forget_live(void) {
   pthread_mutex_lock(&mu);
   for (int i = 0; i < NENT; ++i) {
