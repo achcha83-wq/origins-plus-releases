@@ -31,17 +31,27 @@ void lpk_want(const Item *it, float x, float y, float w, float h) { if (it) { wa
 int lpk_busy(void) { return K.id[0] != 0; }
 int lpk_shown_now(void) { return K.id[0] && K.shown && !K.out && !K.failed && K.a.v > 0.99f; } /* (development: SB_SCRIPT "hunt") */
 /* Back on a channel that grew from its preview: it can go back into the box, and takes its playback back there */
-int lpk_can_return(const char *id) { return id && K.handed && !strcmp(K.it.id, id); }
+int lpk_can_return(const char *id) {
+  return id && K.handed && !strcmp(K.it.id, id) && (strncmp(id, "xc:", 3) || video_live());
+}
 int lpk_take_back(const char *id) { if (!lpk_can_return(id)) return 0; snprintf(K.id, sizeof K.id, "%s", id); K.own = 1; K.shown = 1; K.asked = 1; K.failed = 0; K.out = 0; K.handed = 0; K.quiet = 0;
   tween_set(&K.a, 1); if (bw >= SB_W - 1 && bh >= SB_H - 1) video_set_window(0, 0, SB_W, SB_H); /* (full screen behind All channels: there again, whatever the player did) */
 #ifdef SB_ANDROIDTV
   else video_set_window(bx, by, bw, bh); /* (a box's channel was taken full screen at once: back into the box) */
 #endif
   want = K.it; wanted = 1; live_peek_set(id, &K.st); /* (its stream known again: OK takes it as it plays once more) */ fprintf(stderr, "[peek] the player gave it back as it plays\n"); return 1; }
-/* OK on the channel previewing: the player takes the stream as it plays (no second load), the box it is in given */
-int lpk_handoff(const char *id, char *src, size_t cap, float *r) {
-  if (!id || strcmp(id, K.id) || !K.own || !K.shown || K.out || K.a.v < 0.5f) return 0;
-  snprintf(src, cap, "%s", K.src); r[0] = bx; r[1] = by; r[2] = bw; r[3] = bh; r[4] = boxR;
+static int is_full(void);
+/* The IPTV provider may only allow one connection. Transfer a matching
+   ExoPlayer tune even before its first frame or the preview fade-in. */
+int lpk_handoff(const char *id, const char *src, float *r) {
+  if (!id || !src || !K.own || K.failed || K.out ||
+      strcmp(id, K.id) || strcmp(src, K.src)) return 0;
+  if (!strncmp(id, "xc:", 3)) {
+    VidState state = video_state();
+    if (state != VID_LOADING && state != VID_BUFFERING && state != VID_PLAYING) return 0;
+    if (!K.shown) video_set_volume(100, 250); /* the guide mutes until it shows */
+  } else if (!K.shown || K.a.v < 0.5f) return 0;
+  r[0] = bx; r[1] = by; r[2] = bw; r[3] = bh; r[4] = boxR;
   K.own = 0; K.shown = 0; K.asked = 0; K.id[0] = 0; K.handed = 1; tween_set(&K.a, 0); fprintf(stderr, "[peek] handed to the player as it plays\n"); return 1; }
 
 /* OK on the channel previewing: the player loads it as any channel (its own loader); the preview lets go of it without
@@ -63,7 +73,6 @@ static void place(void) { bx = wx; by = wy; bw = ww; bh = wh; video_set_window(b
 static int is_full(void) { return ww >= SB_W - 1 && wh >= SB_H - 1; }
 float lpk_full_a(void) { return is_full() && (K.own || K.out) && !K.handed ? K.a.v : 0; }
 const char *lpk_full_id(void) { return is_full() && K.own && K.shown && !K.out ? K.id : ""; }
-int lpk_fullscreen(const char *id) { return id && is_full() && !strcmp(id, K.id) && K.own && K.shown && !K.out && K.a.v >= 0.5f; }
 int lpk_state(const char *id, char *q, size_t cap) { if (q && cap) q[0] = 0; if (!id || strcmp(id, K.id)) return 0;
   if (K.failed) return -1; if (K.own && K.shown && !K.out) { if (q) { const char *n = K.st.name, *t = K.st.title; int hh = video_height();
       snprintf(q, cap, "%s", hh >= 2000 || strstr(n, "4K") || strstr(t, "4K") ? "4K" : hh >= 700 || strstr(n, "HD") || strstr(t, "HD") ? "HD" : hh > 0 || strstr(n, "SD") ? "SD" : ""); } return 2; }
@@ -81,7 +90,8 @@ void lpk_tick(float dt) {
     if (K.out && K.a.v > 0.01f) { video_pump(); return; } /* (its events still delivered as it fades: no frozen frame) */
     K.out = 0; let_go(); if (K.asked) live_peek_stop(); K.asked = 0; K.failed = 0; K.reloads = 0; K.retryAt = 0;
     snprintf(K.id, sizeof K.id, "%s", w); if (*w) K.it = want; }
-  if (!K.id[0] || K.failed) return;
+  if (!K.id[0]) return;
+  if (K.failed) return;
   if (K.own && (wx != bx || wy != by || ww != bw || wh != bh)) place(); /* (Home's box, then the hub's: the picture follows) */
   if (!K.asked) { if (app_idle() >= REST) { live_peek(&K.it); K.asked = 1; } return; }
   if (!K.own) {
@@ -95,7 +105,7 @@ void lpk_tick(float dt) {
   if (K.quiet && video_has_media()) { K.quiet = 0; video_set_volume(0, 0); } /* silent until it shows */
   if (!K.shown) {
     if (vs == VID_PLAYING && video_live()) { if (!K.steadyAt) { K.steadyAt = now; place(); } } else K.steadyAt = 0;
-    if (K.steadyAt && now - K.steadyAt > STEADY) { K.shown = 1; place(); if (is_full()) app_pace_again(); /* (the TV may have set its panel to this video's rate) */ tween_to(&K.a, 1, 0.5f, EASE_CSS_EASEOUT); video_set_volume(live_remote_on && live_remote_on() ? 0 : 100, 900); fprintf(stderr, "[peek] showing %dx%d\n", video_width(), video_height()); }
+    if (K.steadyAt && now - K.steadyAt > STEADY) { K.shown = 1; if (!strncmp(K.id, "xc:", 3)) live_reach_set(K.id, 1); place(); if (is_full()) app_pace_again(); /* (the TV may have set its panel to this video's rate) */ tween_to(&K.a, 1, 0.5f, EASE_CSS_EASEOUT); video_set_volume(live_remote_on && live_remote_on() ? 0 : 100, 900); fprintf(stderr, "[peek] showing %dx%d\n", video_width(), video_height()); }
     else if (now - K.t0 > GIVEUP || vs == VID_ERROR) { extern int live_peek_next(const Item *, const char *); let_go();
       /* A provider may still be closing the previous channel. Retry the single
          Xtream stream once, only while this channel still has focus. */
@@ -104,11 +114,11 @@ void lpk_tick(float dt) {
         return;
       }
       if (live_peek_next(&K.it, K.src)) fprintf(stderr, "[peek] no picture: the channel's next stream\n"); /* (as the player's failover) */
-      else { fprintf(stderr, "[peek] no picture: none\n"); K.failed = 1; } }
+      else { fprintf(stderr, "[peek] no picture: none\n"); K.failed = 1; if (!strncmp(K.id,"xc:",3)) live_reach_set(K.id,-1); } }
     return; }
   if (vs == VID_ENDED || vs == VID_ERROR) { /* a live stream that stops: loaded again at its edge, twice at most */
     Stream s; if (K.reloads < 2 && live_peek_stream(K.id, &s) == 1) { K.reloads++; let_go(); load(&s); place(); fprintf(stderr, "[peek] stopped: loaded again\n"); }
-    else { let_go(); K.failed = 1; } }
+    else { let_go(); K.failed = 1; if (!strncmp(K.id,"xc:",3)) live_reach_set(K.id,-1); } }
 }
 
 /* a soft halo round a rounded box (white, its light falling off smoothly outside the box's outline; inside, none): the

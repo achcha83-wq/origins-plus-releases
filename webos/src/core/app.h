@@ -110,8 +110,14 @@ float app_hold_k(double since);        /* 0..1 of a hold begun then, on the same
 #define NAV_HOME 3
 #define NAV_LIB 4
 #define NAV_LIVE 5      /* opens the guide over the current page */
-#define NAV_FACE 6      /* after Live TV, only with profiles */
-#define NAV_TABS (NAV_LIVE - NAV_DISC + 1)
+#define NAV_TONIGHT 6
+#if defined(SB_WEBOS) || defined(SB_ANDROIDTV) || defined(SB_TV_TEST)
+#define NAV_LAST NAV_TONIGHT
+#else
+#define NAV_LAST NAV_LIVE
+#endif
+#define NAV_FACE (NAV_LAST + 1)
+#define NAV_TABS (NAV_LAST - NAV_DISC + 1)
 typedef struct { int idx, active; int want; double swAt; Nudge nudge; Tween px, pw, pill; float pillShown; Tween cornerF[2], cornerS[2], dotK[2]; Tween setRot; float chipX[NAV_FACE + 1], chipW[NAV_FACE + 1]; int laidOut; } TopNav;
 extern TopNav topNav;
 void topnav_focus(void);

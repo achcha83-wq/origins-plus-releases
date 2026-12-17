@@ -35,13 +35,13 @@
    }
 --- a/src/core/xtream.c
 +++ b/src/core/xtream.c
-@@ -469,5 +469,5 @@
-   if (!done) return 0;
+@@ -538,5 +538,5 @@
    error = job->error;
--  if (!error && !save(&job->result.account)) error = "Could not save this account on the TV.";
-+  if (!error && !save(&job->result.account)) error = "Could not save this account on this Mac.";
-   if (error) release(&job->result);
-   else {
+   if (!job->background && !job->restore && !error && !save(&job->result.account))
+-    error = "Could not save this account on the TV.";
++    error = "Could not save this account on this Mac.";
+   if (error) {
+     if (job->restore) forget_guide();
 --- a/src/main.c
 +++ b/src/main.c
 @@ -94,4 +94,5 @@
@@ -331,8 +331,8 @@
    }
 @@ -460,5 +467,5 @@
      panel(x, 275, w, 82, 16, 1);
-     label(G.editing[0] ? G.editing : "Channel name or number", x+24, 298, w-48, 29, 500, WHITE);
--    label("Choose Done to search    ·    Back to cancel", x, 392, w, 24, 500, MUTED);
+     label(G.editing[0] ? G.editing : "Channel name, alias or number", x+24, 298, w-48, 29, 500, WHITE);
+-    label("Try BBC One, ERT1 or ΣΚΑΪ    ·    Done to search", x, 392, w, 24, 500, MUTED);
 +    label("Press Return to search    ·    Esc to cancel", x, 392, w, 24, 500, MUTED);
    } else {
      const char *names[] = { "Server URL", "Username", "Password", "Playlist name", "Channels", "Connect", "Remove account" };

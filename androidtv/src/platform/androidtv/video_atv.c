@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/video.h"
+#include "core/hproxy.h"
 #include "core/store.h"
 #include "platform/androidtv/atv.h"
 
@@ -42,7 +43,7 @@ void video_set_rate(float r) { JNIEnv *e = atv_env(); jmethodID m = atv_method(e
 int video_rate_refused(void) { JNIEnv *e = atv_env(); static jmethodID m; static int none; if (none) return 0; if (!m && !(m = atv_method(e, VP, "takeRateRefused", "()Z"))) { none = 1; return 0; } /* (asked every frame: the method looked up once) */ jboolean r = (*e)->CallStaticBooleanMethod(e, atv_class(e, VP), m); if (!atv_check(e)) return 0; return r ? 1 : 0; }
 void video_ss_tick(void) {} /* (no webOS screen saver here: Android keeps the screen on while a film plays, MainActivity.keepScreen) */
 void video_set_live(int on) { liveSrc = on; }
-void video_load(const char *u) { timed.on = 0; liveSrc = 0; snprintf(url, sizeof url, "%s", u ? u : ""); load_now(url, 0); } /* (the live mark is set after the load: one left from the channel before must not mark a film) */
+void video_load(const char *u) { timed.on = 0; liveSrc = hproxy_is_live_url(u); snprintf(url, sizeof url, "%s", u ? u : ""); load_now(url, 0); } /* (the live mark is set after the load: one left from the channel before must not mark a film) */
 void video_load_timed(const char *base, double durSec) {
   timed.on = 1; timed.off = 0; timed.dur = durSec; snprintf(timed.base, sizeof timed.base, "%s", base);
   snprintf(url, sizeof url, "%s?t=0", base); load_now(url, 0); }

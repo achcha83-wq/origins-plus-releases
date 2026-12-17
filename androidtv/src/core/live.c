@@ -356,24 +356,22 @@ void live_start(const Item *it, const Item *from, int nfrom, int zap) {
     live_cancel();
     snprintf(PK.id, sizeof PK.id, "%s", it->id);
     PK.st = 1;
-    reach_set(it->id, 1);
+    /* Only a picture proves an IPTV channel works. A previous failure never blocks OK. */
   }
   tune_new(it);
-  if (live_reach(it->id) < 0) { toast(T("This channel isn't broadcasting right now"), 2600, LIVE_TOAST); reach_set(it->id, 0); fprintf(stderr, "[live] off air (found before): said, not tried\n"); failed(it->id, "offair", 0); return; } /* (pressed again: tried again) */
+  if (strncmp(it->id, "xc:", 3) && live_reach(it->id) < 0) { toast(T("This channel isn't broadcasting right now"), 2600, LIVE_TOAST); reach_set(it->id, 0); fprintf(stderr, "[live] off air (found before): said, not tried\n"); failed(it->id, "offair", 0); return; } /* (pressed again: tried again) */
   live_refresh(0); lineup_set(from, nfrom, it->id);
   if (remote() && live_remote_play) { played(it); for (int i = 0; i < nline; i++) if (!strcmp(lineup[i].id, it->id)) curLine = i; fprintf(stderr, "[live] to the TV: %s\n", it->name); live_remote_play(it); return; } /* (casting: the TV finds its stream and plays it in its channel player; nothing looked for here) */
   if (PK.st == 1 && !strcmp(PK.id, it->id)) { /* Home's preview found it already: it opens at once */
     L.asked = 0; PK.id[0] = 0; played(it); for (int i = 0; i < nline; i++) if (!strcmp(lineup[i].id, it->id)) curLine = i;
     cardIt = *it; card.it = &cardIt; card.on = 1; card.failed = 0; card.backHint = 0; card.at = now_s();
     Stream s = PK.s; fprintf(stderr, "[live] the preview's stream opens\n");
-    card.tuning = 1; if (zap && player_open()) { switch_to(&s, it); return; } if (!zap) { float r[5]; char src[SB_URL_MAX];
-#ifdef SB_ANDROIDTV
-      /* Android TV: the preview and the player are one ExoPlayer, so a reload would tune the playing channel again
-         (2-12 s). A box's channel too goes full screen at once as it plays: no grow, no reload (2026-11-08, the user) */
-      int full = lpk_fullscreen(it->id); if (!remote() && lpk_handoff(it->id, src, sizeof src, r) && !strcmp(src, s.url)) { if (!full) video_set_window(0, 0, SB_W, SB_H); player_adopt_next(src, 0, 0, SB_W, SB_H, 0); }
-#else
-      if (lpk_fullscreen(it->id) && !remote() && lpk_handoff(it->id, src, sizeof src, r) && !strcmp(src, s.url)) player_adopt_next(src, r[0], r[1], r[2], r[3], r[4]); /* full screen behind All channels: it carries on as it plays (no reload, no grow) */
-#endif
+    card.tuning = 1; if (zap && player_open()) { switch_to(&s, it); return; } if (!zap) { float r[5];
+      /* ExoPlayer owns the same decoder in the guide and in a Home preview box. */
+      if (!remote() && lpk_handoff(it->id, s.url, r)) {
+        video_set_window(0, 0, SB_W, SB_H);
+        player_adopt_next(s.url, 0, 0, SB_W, SB_H, 0);
+      }
       else { extern void lpk_release(void); lpk_release(); art_up(it); } } L.art = 0; /* (a box: the player's own loader, as any channel; the box no longer grows into the player: 2026-11-08, the user) */ waitPic = 1; waitAt = now_s(); app_play(&s, it->type, it->id, it->id, 0); player_title_hint(it); hub_playing(it->id); return; }
   if (L.asked && L.peek && !strcmp(L.it.id, it->id)) { /* the preview is still looking for it: that search goes on, for the player now */
     L.peek = 0; L.zap = zap; PK.id[0] = 0; cardIt = *it; card.it = &cardIt; card.on = 1; card.tuning = 1; card.failed = 0; card.backHint = 0; card.at = now_s();
@@ -487,7 +485,7 @@ const char *live_catalog_of(const char *id) { /* the catalog a channel is in (it
   return t; }
 void live_reach_set(const char *id, int st) { if (id && *id) reach_set(id, st); }
 int live_reach(const char *id) { if (!id || !*id) return 0;
-  for (int i = 0; i < 128; i++) if (!strcmp(RC[i].id, id)) return now_s() - RC[i].at < (RC[i].st > 0 ? 180 : 600) ? RC[i].st : 0; /* (live: tried again after 3 min) */
+  for (int i = 0; i < 128; i++) if (!strcmp(RC[i].id, id)) return now_s() - RC[i].at < (RC[i].st == 2 ? 25 : RC[i].st > 0 ? 180 : 600) ? RC[i].st : 0; /* (live: tried again after 3 min) */
   return 0; }
 
 /* ---- the channels on screen, tried one after another in the background (their streams asked for, the first that

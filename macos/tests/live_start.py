@@ -79,7 +79,7 @@ def exercise(executable, server, name, selection, success_on):
     if name == "preview":
         assert b"handed to the player" in log, name
     assert (b"mac: first picture" in log) == bool(success_on), name
-    assert (b"Playback error" in log) == (success_on is None), name
+    assert (b"Channel temporarily unavailable" in log) == (success_on is None), name
     print(name, "passed", flush=True)
 
 

@@ -1,4 +1,6 @@
 #include "core/xtream.h"
+#include "core/xcstatus.h"
+#include "core/away.h"
 #include "core/taste.h"
 #include "screens/player.h"
 #include "core/traktwatch.h"
@@ -149,6 +151,11 @@ static struct {
   int nextTried; struct { unsigned tok; int done, has; double bs, until; char vid[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; Stream best; } nx;
   int ended; double endGoAt; double metaRetryAt; int wrong; /* 1: what plays is not the file this place was kept in (wrong_file), -1: it is, 0: not known yet */
   /* the paused screensaver, the file size, the picture size */
+  struct {
+    int active, played, tries, reason, last;
+    unsigned check;
+    double retryAt, stall, stable, deadline;
+  } xc;
   double liveT0, steadyAt; /* the first frame came / playing steadily since */ double vidAt; /* the stream asked for (a channel with no picture 12 s on: its next stream) */
   int ssOn; double ssAt, ssCheckAt, lastAct; double size; char sizeTxt[24]; unsigned sizeTok; int httpSt, sizeAns, canNext; double errAt; int lastVw, lastVh; double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown; float hvP; Mo hvA;
@@ -351,7 +358,7 @@ static char autoUrl[SB_URL_MAX], autoVid[SB_VID]; static int autoTries, fmtRefNo
 static void try_next(void);
 static void fail(const char *t) { if (live_title() && !P.isTrailer && P.open && !P.closing && live_failover(P.id, P.st.url[0] ? P.st.url : P.url)) { fprintf(stderr, "[player] %s: the channel's next stream instead\n", t); video_unload(); P.live = 0; P.quiet = 1; return; } /* a channel: another of its streams first */
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid); P.failed = 1; if (live_title()) live_reach_set(P.id, -1); /* (a channel that would not play: off air) */ video_unload(); P.live = 0;
-  P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer; if (P.canNext) best_skip(P.st.url); /* OK picks the best of the others */
+  P.canNext = strncmp(P.id, "xc:", 3) && P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer; if (P.canNext) best_skip(P.st.url); /* OK picks the best of the others */
   { int ref = fmtRefNow; fmtRefNow = 0;
     if (ref && (ref & 0xff)) best_fmt_refused(ref & 0xff); /* (a hand-picked one teaches it too) */
     if (ref && P.canNext && !live_title() && autoUrl[0] && !strcmp(autoUrl, P.st.url)) {
@@ -2183,8 +2190,94 @@ static void dts_defer_tick(void) {
   if (listed && dv7_convert("known before loading")) return;
   video_load(play_url());
 }
+static int stalled(VidState vs);
+/* A single live session owns the decoder, the account check and its backoff.
+   The generation also invalidates queued responses after Back or channel up. */
+static unsigned xcGeneration;
+static void stop_recovery(void) {
+  ++xcGeneration;
+  if (P.xc.check) net_cancel(P.xc.check);
+  memset(&P.xc, 0, sizeof P.xc);
+}
+
+static void account_checked(int statusCode, const unsigned char *data, size_t len, void *ud) {
+  if ((uintptr_t)ud != xcGeneration || !P.xc.active || P.closing) return;
+  P.xc.check = 0;
+  if (statusCode == 200 && data && len) {
+    cJSON *root = net_json(data);
+    P.xc.reason = xc_account_reason(js_obj(root, "user_info"), P.xc.reason, time(NULL));
+    net_json_free(root);
+  }
+}
+
+static int xc_recover(VidState state, double now) {
+  if (!P.xc.active || !P.open || P.closing || P.failed || !P.started) return 0;
+  if (app_behind()) {
+    P.xc.stall = 0;
+    return 1;
+  }
+  if (!P.xc.retryAt) {
+    int broken = state == VID_ERROR || state == VID_ENDED;
+    if (P.live) {
+      P.xc.played = 1;
+      if (!broken &&
+          (state == VID_BUFFERING || state == VID_LOADING || state == VID_IDLE || stalled(state))) {
+        if (!P.xc.stall) P.xc.stall = now;
+        broken = now - P.xc.stall > 15;
+      } else
+        P.xc.stall = 0;
+      if (state == VID_PLAYING && !P.xc.stall) {
+        if (!P.xc.stable) {
+          P.xc.stable = now;
+          status_apply("");
+        }
+        if (now - P.xc.stable > 30) P.xc.tries = 0;
+      } else
+        P.xc.stable = 0;
+    } else if (P.vidAt && now - P.vidAt > 12 && !video_live())
+      broken = 1;
+    if (!broken) return 0;
+    P.xc.reason = hproxy_live_reason(P.url);
+    video_unload();
+    P.live = P.quiet = 0;
+    P.vidAt = P.liveT0 = P.steadyAt = P.errAt = P.xc.stall = P.xc.stable = 0;
+    live_reach_set(P.id, 2);
+    double delay = xc_retry_delay(P.xc.reason, P.xc.played, P.xc.tries);
+    P.xc.retryAt = now + delay;
+    P.xc.last = delay <= 0;
+    if (P.xc.reason == XC_DENIED || P.xc.reason == XC_BUSY || (P.xc.last && P.xc.reason == XC_UNKNOWN)) {
+      P.xc.check = xc_check_account(account_checked, (void *)(uintptr_t)++xcGeneration);
+      P.xc.deadline = now + 4;
+    }
+    status_apply(P.xc.check ? "Checking subscription…" : "Reconnecting to Live TV…");
+    if (!P.xc.played && !P.xc.last) fprintf(stderr, "[player] IPTV startup interrupted, retrying\n");
+  }
+  if (P.xc.check) {
+    if (now < P.xc.deadline) return 1;
+    ++xcGeneration;
+    net_cancel(P.xc.check);
+    P.xc.check = 0;
+  }
+  if (P.xc.last || !xc_retry_delay(P.xc.reason, P.xc.played, P.xc.tries)) {
+    const char *message = xc_message(P.xc.reason);
+    stop_recovery();
+    fail(message);
+    return 1;
+  }
+  status_apply("Reconnecting to Live TV…");
+  if (now >= P.xc.retryAt) {
+    ++P.xc.tries;
+    P.xc.retryAt = 0;
+    P.vidAt = now;
+    video_load(P.url);
+    video_set_live(1);
+  }
+  return 1;
+}
+
 static void start_video(void) {
   int xtream = xc_matches(P.id);
+  stop_recovery(); P.xc.active = xtream;
   P.vidAt = now_(); P.started = 1; P.isTrailer = !strcmp(P.type, "other"); P.isHls = strstr(P.url, ".m3u8") != NULL;
   { extern void best_ctx(void); best_ctx(); p2p_storage_ctx(); } /* (the reports' "tv" and "storage" lines, written when they changed: every summary has them) */
   relay_drop(); if (!P.adopt && !P.isHls && !P.isTrailer && !P.isP2p && !strncmp(P.url, "http", 4) && strncmp(P.url, "http://127.0.0.1", 16) && relay_wanted() && hproxy_tap_url(P.url, NULL, NULL, P.relay, sizeof P.relay)) fprintf(stderr, "[player] through the app's relay (subtitles from the film's own bytes)\n"); else P.relay[0] = 0; P.liveStream = P.hlsVod = 0; liveTok++; for (int i = 0; i < LIVE_RELOADS; i++) liveRe[i] = -1e9;
@@ -2316,7 +2409,7 @@ float player_page_alpha(void) { return growAt > 0 ? 1 - grow_k() : shrinkAt > 0 
    corner pill says it), and the new picture fades up out of black once it runs; a switch that finds nothing fades
    the old one back */
 static int zapOn, zapDown; static float zapF;
-void player_zap_begin(void) { if (P.open && P.live && !P.closing) { zapOn = 1; zapDown = 0; } }
+void player_zap_begin(void) { stop_recovery(); if (P.open && P.live && !P.closing) { zapOn = 1; zapDown = 0; } }
 void player_zap_end(void) { zapOn = 0; }
 static void zap_shade(void) {
   float dt = app_dt(); if (zapOn) { if (!P.live) zapDown = 1; else if (zapDown) zapOn = 0; } /* (the new picture runs: up it comes) */
@@ -2548,6 +2641,7 @@ static void taste_end(int goNext) {
   (void)last; } /* (the marks: in the credits card now, credits_marks; no card after the film) */
 static void close_player(int goNext, int goSim) {
   if (!P.open || P.closing) return;
+  stop_recovery();
   taste_end(goNext);
   if (P.live && !P.isTrailer) { const char *src = P.isP2p ? "torrent" : P.isHls ? "hls" : P.srcDl ? "phone" : (strstr(P.url, "debrid") || strstr(P.url, "premiumize") || strstr(P.url, "torbox") || strstr(P.url, "offcloud")) ? "debrid" : "direct";
     fprintf(stderr, "[film] %d stall%s, %.0f s waited, %s%s%s\n", P.stalls, P.stalls == 1 ? "" : "s", P.waited, src, P.isP2p && P.p2pLine[0] ? ", " : "", P.isP2p ? P.p2pLine : ""); } /* (the film's summary: how it went) */
@@ -2777,6 +2871,7 @@ void player_tick(float dt) {
   close_step(); if (P.closing) return;
   if (P.resolving) { const char *st = p2p_status(); if (strcmp(st, status)) set_status(st); return; } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
+  if (xc_recover(vs, now_())) return;
   /* Trakt: what plays, every frame (it decides when to tell; trailers and live broadcasts never) */
   if (!P.isTrailer && !live_bcast() && !wrong_file()) { int ep = episodic(); ScrobbleItem si = { P.type, P.id, P.name, P.year, ep ? P.season : -1, ep ? P.episode : -1 };
     scrobble_player(&si, vs == VID_PLAYING && video_live() ? 1 : paused() ? 2 : 0, video_time(), dur()); }

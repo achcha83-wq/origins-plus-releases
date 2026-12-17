@@ -176,7 +176,86 @@ static void greek_star_logo(void) {
   release(&catalog);
 }
 
+static void guide_cache_test(void) {
+  char tmp[1300], path[1250], *dir=local_dir;
+  strcpy(dir,"/tmp/guide-XXXXXX");
+  assert(mkdtemp(dir));
+  catalog.account=(XcAccount){.host="https://example.invalid",.user="fixture-user",.pass="fixture-pass",.uk_gr_only=1};
+  make_prefix(&catalog);
+  const char *entries="[{\"stream_id\":77,\"name\":\"UK| One\",\"stream_icon\":\"https://cdn.invalid/logo?token=secret\"},"
+                       "{\"stream_id\":78,\"name\":\"UK| One HD\"},{\"stream_id\":79,\"name\":\"GR| Test\"}]";
+  assert(channels(&catalog,entries,strlen(entries)) && catalog.count==2 && catalog.alias_count==1);
+  stage_guide(tmp,&catalog);
+  guide_path(path,0);
+  assert(!rename(tmp,path));
+  struct stat st;
+  assert(!stat(path,&st) && (st.st_mode&0777)==0600);
+  FILE *f=fopen(path,"r+b"); assert(f);
+  char bytes[4096]={0};
+  size_t size=fread(bytes,1,sizeof bytes,f);
+  assert(size && !memmem(bytes,size,"fixture",7) && !memmem(bytes,size,"secret",6));
+  XcCatalog clone={.account=catalog.account};
+  assert(restore_guide(&clone));
+  assert(clone.count==2 && clone.channels[0].id==78 && !clone.channels[0].logo &&
+         clone.alias_count==1 && clone.aliases[0].source==77);
+  release(&clone);
+  clone.account=catalog.account;
+  clone.account.uk_gr_only=0;
+  assert(!restore_guide(&clone));
+  clone.account=catalog.account;
+  strcpy(clone.account.user,"another");
+  assert(!restore_guide(&clone));
+  clone.account=catalog.account;
+  GuideHeader h=guide_header(&catalog);
+  h.saved-=XC_GUIDE_TTL;
+  rewind(f); assert(fwrite(&h,sizeof h,1,f)==1 && !fflush(f));
+  assert(!restore_guide(&clone));
+  h.saved=time(NULL);
+  rewind(f); assert(fwrite(&h,sizeof h,1,f)==1 && !fflush(f));
+  assert(!ftruncate(fileno(f),sizeof h+2) && !fclose(f));
+  assert(!restore_guide(&clone) && !clone.count);
+  time_t now=time(NULL);
+  cache[0].id=78;
+  cache[0].schedule.count=2;
+  cache[0].schedule.shows[0]=(XcShow){now-200,now-10,"Finished"};
+  cache[0].schedule.shows[1]=(XcShow){now-10,now+600,"Playing"};
+  keep_page(cache);
+  memset(cache,0,sizeof cache); restore_pages();
+  assert(cache[0].id==78 && cache[0].schedule.count==1 && !strcmp(cache[0].schedule.shows[0].title,"Playing"));
+  guide_path(path,1);
+  f=fopen(path,"r+b"); assert(f);
+  GuidePage page;
+  assert(fread(&page,sizeof page,1,f)==1);
+  page.saved-=XC_EPG_TTL;
+  rewind(f); assert(fwrite(&page,sizeof page,1,f)==1 && !fclose(f));
+  memset(cache,0,sizeof cache); restore_pages();
+  assert(!cache[0].id && access(path,F_OK)!=0);
+  forget_guide();
+  assert(!rmdir(dir));
+  release(&catalog);
+  puts("Private cache round trip, filter/account isolation, expiry and corruption passed");
+}
+static void status_test(void) {
+  assert(xc_http(429)==XC_BUSY && xc_http(403)==XC_DENIED && xc_http(503)==XC_CHANNEL);
+  assert(xc_reason("maximum connections reached")==XC_LIMIT);
+  assert(xc_reason("Subscription expired")==XC_EXPIRED);
+  assert(!xc_reason("Forbidden"));
+  cJSON *info=cJSON_Parse("{\"status\":\"Active\",\"active_cons\":\"1\",\"max_connections\":1}");
+  assert(!xc_account_reason(info,XC_UNKNOWN,time(NULL)));
+  assert(xc_account_reason(info,XC_DENIED,time(NULL))==XC_LIMIT);
+  cJSON_AddStringToObject(info,"exp_date","1000");
+  assert(xc_account_reason(info,XC_DENIED,time(NULL))==XC_EXPIRED);
+  cJSON_Delete(info);
+  assert(xc_retry_delay(XC_UNKNOWN,0,0)==1.5 && !xc_retry_delay(XC_UNKNOWN,0,1));
+  assert(xc_retry_delay(XC_OFFLINE,0,3)==10 && xc_retry_delay(XC_CHANNEL,1,5)==24);
+  assert(!xc_retry_delay(XC_CHANNEL,1,6) && !xc_retry_delay(XC_EXPIRED,1,0) && !xc_retry_delay(XC_LIMIT,0,0));
+  puts("Provider evidence, startup retry and bounded recovery passed");
+}
+
 int main(void) {
+  status_test();
+  guide_cache_test();
+  strcpy(local_dir,"/tmp/guide-XXXXXX");
   greek_star_logo();
   device_settings();
   hd_channels();

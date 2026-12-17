@@ -354,10 +354,10 @@ void live_start(const Item *it, const Item *from, int nfrom, int zap) {
     live_cancel();
     snprintf(PK.id, sizeof PK.id, "%s", it->id);
     PK.st = 1;
-    reach_set(it->id, 1);
+    /* Only a picture proves an IPTV channel works. A previous failure never blocks OK. */
   }
   tune_new(it);
-  if (live_reach(it->id) < 0) { toast(T("This channel isn't broadcasting right now"), 2600, LIVE_TOAST); reach_set(it->id, 0); fprintf(stderr, "[live] off air (found before): said, not tried\n"); failed(it->id, "offair", 0); return; } /* (pressed again: tried again) */
+  if (strncmp(it->id, "xc:", 3) && live_reach(it->id) < 0) { toast(T("This channel isn't broadcasting right now"), 2600, LIVE_TOAST); reach_set(it->id, 0); fprintf(stderr, "[live] off air (found before): said, not tried\n"); failed(it->id, "offair", 0); return; } /* (pressed again: tried again) */
   live_refresh(0); lineup_set(from, nfrom, it->id);
   if (remote() && live_remote_play) { played(it); for (int i = 0; i < nline; i++) if (!strcmp(lineup[i].id, it->id)) curLine = i; fprintf(stderr, "[live] to the TV: %s\n", it->name); live_remote_play(it); return; } /* (casting: the TV finds its stream and plays it in its channel player; nothing looked for here) */
   if (PK.st == 1 && !strcmp(PK.id, it->id)) { /* Home's preview found it already: it opens at once */
@@ -478,7 +478,7 @@ const char *live_catalog_of(const char *id) { /* the catalog a channel is in (it
   return t; }
 void live_reach_set(const char *id, int st) { if (id && *id) reach_set(id, st); }
 int live_reach(const char *id) { if (!id || !*id) return 0;
-  for (int i = 0; i < 128; i++) if (!strcmp(RC[i].id, id)) return now_s() - RC[i].at < (RC[i].st > 0 ? 180 : 600) ? RC[i].st : 0; /* (live: tried again after 3 min) */
+  for (int i = 0; i < 128; i++) if (!strcmp(RC[i].id, id)) return now_s() - RC[i].at < (RC[i].st == 2 ? 25 : RC[i].st > 0 ? 180 : 600) ? RC[i].st : 0; /* (live: tried again after 3 min) */
   return 0; }
 
 /* ---- the channels on screen, tried one after another in the background (their streams asked for, the first that

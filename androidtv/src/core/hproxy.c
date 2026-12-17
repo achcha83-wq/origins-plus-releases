@@ -1,5 +1,6 @@
 #include "core/applog.h"
 #include "core/hproxy.h"
+#include "core/xcstatus.h"
 #include "core/net.h"
 #include "core/sbdts.h"
 #include "platform/plat.h"
@@ -26,7 +27,7 @@
 
 /* the streams behind local addresses: a few at a time is plenty (the one playing, the next episode's) */
 #define NENT 8
-typedef struct { unsigned id; char url[4096], req[512], resp[256]; const HpTapOps *tap; void *tapUd; char fin[4096]; int own, live; } Ent; /* tap: the TV's own bytes looked at as they pass (hproxy_tap_url); fin: where its address led last (redirects), asked straight next time */
+typedef struct { unsigned id; char url[4096], req[512], resp[256]; const HpTapOps *tap; void *tapUd; char fin[4096]; int own, live, reason; unsigned attempt; } Ent; /* tap: the TV's own bytes looked at as they pass (hproxy_tap_url); fin: where its address led last (redirects), asked straight next time */
 static Ent ents[NENT]; static int entAt; static unsigned nextId = 1;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int paceN; static double paceLen, paceWall, paceRead; /* (under mu) */
@@ -71,9 +72,22 @@ static int overridden(const Ent *e, const char *line) { /* the addon's response 
   for (const char *p = e->resp; *p; ) { const char *nl = strchr(p, '\n'); const char *pc = strchr(p, ':'); if (pc && (!nl || pc < nl) && (size_t)(pc - p) == n && !strncasecmp(p, line, n)) return 1; if (!nl) break; p = nl + 1; }
   return 0;
 }
+/* Ignore late replies from an abandoned tune or a previous redirect. */
+static void live_response(const Conn *c, int reason) {
+  if (!c->e || !c->e->live || c->head || !c->e->attempt) return;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; ++i)
+    if (ents[i].id == c->e->id && ents[i].attempt == c->e->attempt) ents[i].reason = reason;
+  pthread_mutex_unlock(&mu);
+}
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud; if (c->sent) return;
-  int code; if (sscanf(line, "HTTP/%*s %d", &code) == 1) { if (c->e && c->e->live && code >= 200 && (code < 300 || code >= 400)) op_status(3, code); c->status = code; c->hl = 0; return; } /* a new hop */
+  int code; if (sscanf(line, "HTTP/%*s %d", &code) == 1) { if (c->e && c->e->live && code >= 200 && (code < 300 || code >= 400)) {
+      op_status(3, code);
+      int reason = code >= 400 ? xc_reason(line) : XC_UNKNOWN;
+      live_response(c, reason ? reason : xc_http(code));
+    }
+    c->status = code; c->hl = 0; return; } /* a new hop */
   if (!strncasecmp(line, "location:", 9)) { char loc[4096], nb[4096]; const char *v = line + 9; while (*v == ' ') v++; snprintf(loc, sizeof loc, "%.*s", (int)strcspn(v, "\r\n"), v); url_resolve(c->base, loc, nb, sizeof nb); snprintf(c->base, sizeof c->base, "%s", nb); } /* where the playlist really is: its own lines are beside it */
   if (!strncasecmp(line, "content-range:", 14)) { long long a; if (sscanf(line + 14, " bytes %lld-", &a) == 1 && a >= 0) c->at = a; } /* (the TV's tap: where these bytes sit in the file) */
   if (line[0] == '\r' || line[0] == '\n') { if (c->status < 200 || (c->status >= 300 && c->status < 400)) return; /* the end of a redirect's head */
@@ -95,7 +109,14 @@ static int live_client_open(int fd) {
   ssize_t n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
   return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
 }
-static int on_body(const unsigned char *p, size_t n, void *ud) { Conn *c = ud; if (c->failed) return 0; if (!p) return !c->e->live || live_client_open(c->fd); if (!c->sent) return 1;
+static int on_body(const unsigned char *p, size_t n, void *ud) { Conn *c = ud; if (c->failed) return 0; if (!p) return !c->e->live || live_client_open(c->fd);
+  if (c->e->live && c->status >= 400 && n) {
+    char msg[512];
+    size_t k = n < sizeof msg ? n : sizeof msg - 1;
+    memcpy(msg, p, k); msg[k] = 0;
+    int reason = xc_reason(msg);
+    if (reason) live_response(c, reason);
+  } if (!c->sent) return 1;
   if (c->sniff) { if (!buf_add(c, p, n)) { c->failed = 1; return 0; } int m = m3u_start(c->buf, c->bl); if (m < 0) return 1;
     if (m) { c->sniff = 0; c->pl = 1; return 1; } return sniff_pass(c); } /* a playlist by its first line: kept whole as one */
   if (c->pl) { if (c->bl + n > 8u << 20) { c->failed = 1; return 0; } /* (a playlist is a few KB; 8 MB is not one) */
@@ -332,7 +353,20 @@ static void *serve(void *a) {
   req[got] = 0; char method[8] = "", path[8192] = ""; unsigned id = 0; /* (a playlist's address of ours carries a whole address) */
   if (sscanf(req, "%7s %8191s", method, path) == 2 && sscanf(path, "/h/%u/", &id) == 1) { conv_serve(fd, id, path, !strcmp(method, "HEAD")); close(fd); return NULL; }
   if (sscanf(path, "/s/%u", &id) == 1 && id) {
-    Ent e; int found = 0; pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id) { e = ents[i]; found = 1; } pthread_mutex_unlock(&mu);
+    Ent e;
+    int found = 0;
+    pthread_mutex_lock(&mu);
+    for (int i=0; i<NENT; ++i) {
+      if (ents[i].id!=id) continue;
+      if (ents[i].live && !strcmp(method,"GET")) {
+        ++ents[i].attempt;
+        ents[i].reason = XC_UNKNOWN;
+      }
+      e=ents[i];
+      found=1;
+      break;
+    }
+    pthread_mutex_unlock(&mu);
     if (found) {
       char hdrs[1024]; snprintf(hdrs, sizeof hdrs, "%s", e.req);
       const char *rg = strcasestr(req, "\r\nrange:"); if (rg) { rg += 8; while (*rg == ' ') rg++; size_t l = strcspn(rg, "\r\n"); size_t hl = strlen(hdrs); snprintf(hdrs + hl, sizeof hdrs - hl, "Range: %.*s\n", (int)(l < 200 ? l : 200), rg); }
@@ -347,7 +381,7 @@ static void *serve(void *a) {
         if (e.live) {
           if (!c.head && !strcmp(go, e.url)) op_status(5, 1);
           st = net_pipe_sync_ct(go, hdrs, c.head, on_hdr, on_body, &c, 5, 4500);
-          if (!c.status && !st) op_status(3, 0);
+          if (!c.status && !st) { op_status(3, 0); live_response(&c, XC_OFFLINE); }
           /* A provider redirect can stall or end empty. Retry the original
              channel once, only before sending anything to the decoder. */
           if (!pass && !c.head && !c.failed && !strcmp(go, e.url) && live_client_open(fd)
@@ -405,6 +439,24 @@ void hproxy_tap_set(const char *localUrl, const HpTapOps *ops, void *ud) { unsig
   pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id && ents[i].own) { ent_untap(&ents[i]); if (ops && ud) { ents[i].tap = ops; ents[i].tapUd = ud; ops->ref(ud, 1); } } pthread_mutex_unlock(&mu); }
 void hproxy_tap_off(const char *localUrl) { unsigned id; const char *p = localUrl ? strstr(localUrl, "/s/") : NULL; if (!p || sscanf(p, "/s/%u", &id) != 1) return;
   pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id) ent_untap(&ents[i]); pthread_mutex_unlock(&mu); }
+/* Identify our live relay without inspecting or exposing the provider URL. */
+static int live_info(const char *localUrl, int reason) {
+  int p, end = 0, live = 0;
+  unsigned id;
+  if (!localUrl || sscanf(localUrl, "http://127.0.0.1:%d/s/%u/%n", &p, &id, &end) != 2 ||
+      !end || !id) return 0;
+  pthread_mutex_lock(&mu);
+  if (p == port) {
+    for (int i = 0; i < NENT; ++i)
+      if (ents[i].id == id && ents[i].live) { live = reason ? ents[i].reason : 1; break; }
+  }
+  pthread_mutex_unlock(&mu);
+  return live;
+}
+
+int hproxy_is_live_url(const char *url) { return live_info(url, 0); }
+int hproxy_live_reason(const char *url) { return live_info(url, 1); }
+
 void hproxy_forget_live(void) {
   pthread_mutex_lock(&mu);
   for (int i = 0; i < NENT; ++i) {
@@ -421,7 +473,7 @@ static int register_url(const char *url, const char *req, const char *resp, char
   if (!start()) { snprintf(out, cap, "%s", url); return 0; }
   pthread_mutex_lock(&mu);
   Ent *e = NULL; for (int i = 0; i < NENT; i++) if (ents[i].id && !ents[i].own && ents[i].live == live && !strcmp(ents[i].url, url) && !strcmp(ents[i].req, req ? req : "") && !strcmp(ents[i].resp, resp ? resp : "")) e = &ents[i];
-  if (!e) { e = &ents[entAt]; entAt = (entAt + 1) % NENT; ent_untap(e); e->fin[0] = 0; e->own = 0; e->live = live; e->id = nextId++; snprintf(e->url, sizeof e->url, "%s", url); snprintf(e->req, sizeof e->req, "%s", req ? req : ""); snprintf(e->resp, sizeof e->resp, "%s", resp ? resp : ""); }
+  if (!e) { e = &ents[entAt]; entAt = (entAt + 1) % NENT; ent_untap(e); e->fin[0] = 0; e->own = 0; e->live = live; e->reason = e->attempt = 0; e->id = nextId++; snprintf(e->url, sizeof e->url, "%s", url); snprintf(e->req, sizeof e->req, "%s", req ? req : ""); snprintf(e->resp, sizeof e->resp, "%s", resp ? resp : ""); }
   /* the file's name stays at the end: players and the subtitle reader guess the container from it */
   const char *q = strchr(url, '?'), *sl = url; for (const char *p = url; *p && (!q || p < q); p++) if (*p == '/') sl = p + 1;
   size_t nl = q ? (size_t)(q - sl) : strlen(sl); if (nl > 120) nl = 0;

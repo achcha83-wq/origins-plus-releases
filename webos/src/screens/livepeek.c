@@ -86,7 +86,8 @@ void lpk_tick(float dt) {
     if (K.out && K.a.v > 0.01f) { video_pump(); return; } /* (its events still delivered as it fades: no frozen frame) */
     K.out = 0; let_go(); if (K.asked) live_peek_stop(); K.asked = 0; K.failed = 0; K.reloads = 0; K.retryAt = 0;
     snprintf(K.id, sizeof K.id, "%s", w); if (*w) K.it = want; }
-  if (!K.id[0] || K.failed) return;
+  if (!K.id[0]) return;
+  if (K.failed) return;
   if (K.own && (wx != bx || wy != by || ww != bw || wh != bh)) place(); /* (Home's box, then the hub's: the picture follows) */
   if (!K.asked) { if (app_idle() >= REST) { live_peek(&K.it); K.asked = 1; } return; }
   if (!K.own) {
@@ -100,7 +101,7 @@ void lpk_tick(float dt) {
   if (K.quiet && video_has_media()) { K.quiet = 0; video_set_volume(0, 0); } /* silent until it shows */
   if (!K.shown) {
     if (vs == VID_PLAYING && video_live()) { if (!K.steadyAt) { K.steadyAt = now; place(); } } else K.steadyAt = 0;
-    if (K.steadyAt && now - K.steadyAt > STEADY) { K.shown = 1; place(); if (is_full()) app_pace_again(); /* (the TV may have set its panel to this video's rate) */ tween_to(&K.a, 1, 0.5f, EASE_CSS_EASEOUT); video_set_volume(live_remote_on && live_remote_on() ? 0 : 100, 900); fprintf(stderr, "[peek] showing %dx%d\n", video_width(), video_height()); }
+    if (K.steadyAt && now - K.steadyAt > STEADY) { K.shown = 1; if (!strncmp(K.id, "xc:", 3)) live_reach_set(K.id, 1); place(); if (is_full()) app_pace_again(); /* (the TV may have set its panel to this video's rate) */ tween_to(&K.a, 1, 0.5f, EASE_CSS_EASEOUT); video_set_volume(live_remote_on && live_remote_on() ? 0 : 100, 900); fprintf(stderr, "[peek] showing %dx%d\n", video_width(), video_height()); }
     else if (now - K.t0 > GIVEUP || vs == VID_ERROR) { extern int live_peek_next(const Item *, const char *); let_go();
       /* A provider may still be closing the previous channel. Retry the single
          Xtream stream once, only while this channel still has focus. */
@@ -109,11 +110,11 @@ void lpk_tick(float dt) {
         return;
       }
       if (live_peek_next(&K.it, K.src)) fprintf(stderr, "[peek] no picture: the channel's next stream\n"); /* (as the player's failover) */
-      else { fprintf(stderr, "[peek] no picture: none\n"); K.failed = 1; } }
+      else { fprintf(stderr, "[peek] no picture: none\n"); K.failed = 1; if (!strncmp(K.id,"xc:",3)) live_reach_set(K.id,-1); } }
     return; }
   if (vs == VID_ENDED || vs == VID_ERROR) { /* a live stream that stops: loaded again at its edge, twice at most */
     Stream s; if (K.reloads < 2 && live_peek_stream(K.id, &s) == 1) { K.reloads++; let_go(); load(&s); place(); fprintf(stderr, "[peek] stopped: loaded again\n"); }
-    else { let_go(); K.failed = 1; } }
+    else { let_go(); K.failed = 1; if (!strncmp(K.id,"xc:",3)) live_reach_set(K.id,-1); } }
 }
 
 /* a soft halo round a rounded box (white, its light falling off smoothly outside the box's outline; inside, none): the

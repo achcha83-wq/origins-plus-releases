@@ -1,5 +1,6 @@
 #include "core/applog.h"
 #include "core/xtream.h"
+#include "core/xcstatus.h"
 #include "core/addons.h"
 #include "core/json.h"
 #include "core/hproxy.h"
@@ -98,6 +99,13 @@ static void api_url(const XcAccount *a, const char *action, char url[SB_URL_MAX]
   addon_urlenc(a->user, user, sizeof user);
   addon_urlenc(a->pass, pass, sizeof pass);
   snprintf(url, SB_URL_MAX, "%s/player_api.php?username=%s&password=%s%s", a->host, user, pass, action);
+}
+
+unsigned xc_check_account(NetCb cb, void *ud) {
+  if (!xc_configured()) return 0;
+  char url[SB_URL_MAX];
+  api_url(&catalog.account, "", url);
+  return net_get_timeout(url, 3500, cb, ud);
 }
 
 static unsigned char *request(const XcAccount *a, const char *action, size_t *len) {
@@ -215,13 +223,7 @@ static void station_key(const XcChannel *ch, Station *s) {
   }
 }
 
-/* The GREECENEW feed serves START TV's badge for STAR.png too.
-   Keep the selected stream, guide and channel number intact. */
-static void correct_station_logo(XcChannel *ch) {
-  if (ch->region != 2 || !ch->logo) return;
-  const char suffix[] = "/GREECENEW/STAR.png";
-  size_t n = strcspn(ch->logo, "?#"), len = sizeof suffix - 1;
-  if (n < len || strncasecmp(ch->logo + n - len, suffix, len)) return;
+static void use_star_logo(XcChannel *ch) {
   Station station = {0};
   station_key(ch, &station);
   if (strcmp(station.key, "star")) return;
@@ -232,6 +234,16 @@ static void correct_station_logo(XcChannel *ch) {
   if (written < 0 || (size_t)written >= sizeof path) return;
   free(ch->logo);
   ch->logo = strdup(path);
+}
+
+/* The GREECENEW feed serves START TV's badge for STAR.png too.
+   Keep the selected stream, guide and channel number intact. */
+static void correct_station_logo(XcChannel *ch) {
+  if (ch->region != 2 || !ch->logo) return;
+  const char suffix[] = "/GREECENEW/STAR.png";
+  size_t n = strcspn(ch->logo, "?#"), len = sizeof suffix - 1;
+  if (n < len || strncasecmp(ch->logo + n - len, suffix, len)) return;
+  use_star_logo(ch);
 }
 
 static int by_station(const void *a, const void *b) {
@@ -380,10 +392,16 @@ static int channels(XcCatalog *c, const char *p, size_t length) {
   return 0;
 }
 
+#include "core/xcguide_cache.h"
+static time_t refreshAt, pagePrune;
+static void restore_pages(void);
+
 typedef struct {
   XcCatalog result;
   const char *error;
-  int done, cancelled;
+  int done, cancelled, restore, background;
+  char tmp[1300];
+  time_t saved;
 } Load;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static Load *job;
@@ -393,12 +411,15 @@ static const char *download(XcCatalog *c) {
   if (!root) return "Provider unavailable. Check the server address and try again.";
   const cJSON *info = js_obj(root, "user_info");
   const char *status = js_str(info, "status", "Active");
+  int reason = xc_account_reason(info, XC_UNKNOWN, time(NULL));
+  if (!reason && strcasecmp(status, "Active")) reason = xc_reason(js_str(info, "message", ""));
   int active = (number(info, "auth") == 1 || js_bool(info, "auth", 0)) && !strcasecmp(status, "Active");
   const cJSON *formats = js_arr(info, "allowed_output_formats"), *f;
   c->hls = !formats;
   cJSON_ArrayForEach(f, formats)
     if (cJSON_IsString(f) && (!strcasecmp(f->valuestring, "m3u8") || !strcasecmp(f->valuestring, "hls"))) c->hls = 1;
   cJSON_Delete(root);
+  if (reason) { op_status(10, 0); return xc_message(reason); }
   if (!active) { op_status(10, 0); return "Sign-in failed. Check your credentials and subscription."; }
   groups(c);
   size_t len;
@@ -408,22 +429,28 @@ static const char *download(XcCatalog *c) {
   if (!ok) return c->account.uk_gr_only
       ? "No channels for UK + Greece. Try All countries."
       : "No live channels loaded. Check the provider and try again.";
-  unsigned hash = 2166136261u;
-  const char *parts[] = { c->account.host, c->account.user };
-  for (int i = 0; i < 2; i++)
-    for (const unsigned char *p = (const unsigned char *)parts[i]; *p; ++p) hash = (hash ^ *p) * 16777619u;
-  snprintf(c->prefix, sizeof c->prefix, "xc:%08x:", hash);
+  make_prefix(c);
   return NULL;
+}
+
+static void discard_load(Load *load) {
+  if (load->tmp[0]) unlink(load->tmp);
+  release(&load->result);
+  free(load);
 }
 
 static void *worker(void *arg) {
   Load *load = arg;
-  load->error = download(&load->result);
+  if (load->restore) load->saved=restore_guide(&load->result);
+  if (!load->saved) {
+    load->error = download(&load->result);
+    if (!load->error) stage_guide(load->tmp,&load->result);
+  }
   pthread_mutex_lock(&mutex);
   int discard = load->cancelled;
   load->done = 1;
   pthread_mutex_unlock(&mutex);
-  if (discard) { release(&load->result); free(load); }
+  if (discard) discard_load(load);
   return NULL;
 }
 
@@ -435,7 +462,7 @@ void xc_cancel(void) {
   old->cancelled = 1;
   int done = old->done;
   pthread_mutex_unlock(&mutex);
-  if (done) { release(&old->result); free(old); }
+  if (done) discard_load(old);
 }
 
 static void stream_prefix(char *out, size_t cap) {
@@ -456,13 +483,15 @@ void xc_disconnect(void) {
   xc_cancel();
   clear_catalog();
   loaded = 1;
+  forget_guide();
   unlink(account_path());
 }
 
-const char *xc_connect(XcAccount a) {
+static const char *begin_load(XcAccount a, int restore, int background) {
   xc_cancel();
   size_t n = strlen(a.host);
-  while (n && a.host[n-1] == '/') a.host[--n] = 0;
+  while (n && a.host[n - 1] == '/')
+    a.host[--n] = 0;
   int scheme = !strncmp(a.host, "https://", 8) ? 8 : !strncmp(a.host, "http://", 7) ? 7 : 0;
   if (!scheme || !a.host[scheme] || a.host[scheme] == '/' || strpbrk(a.host, " \t\r\n?#@\\"))
     return "Enter the server URL including http:// or https://";
@@ -471,6 +500,8 @@ const char *xc_connect(XcAccount a) {
   job = calloc(1, sizeof *job);
   if (!job) return "Insufficient memory.";
   job->result.account = a;
+  job->restore = restore;
+  job->background = background;
   pthread_t thread;
   if (pthread_create(&thread, NULL, worker, job)) {
     free(job);
@@ -481,6 +512,23 @@ const char *xc_connect(XcAccount a) {
   return NULL;
 }
 
+const char *xc_connect(XcAccount a) { return begin_load(a, 0, 0); }
+const char *xc_open_saved(void) { return begin_load(*xc_account(), 1, 0); }
+int xc_refresh_due(void) {
+  time_t now = time(NULL);
+  if (!catalog.count || job) return 0;
+  if (now >= pagePrune) {
+    /* If the guide stays open for hours, rotate the on-disk pages too. */
+    char path[1250];
+    guide_path(path, 1);
+    unlink(path);
+    pagePrune = now + XC_EPG_TTL;
+  }
+  if (now < refreshAt && refreshAt - now <= XC_REFRESH) return 0;
+  refreshAt = now + 90;
+  return !begin_load(catalog.account, 0, 1);
+}
+
 int xc_poll(void) {
   if (!job) return 0;
   pthread_mutex_lock(&mutex);
@@ -488,14 +536,31 @@ int xc_poll(void) {
   pthread_mutex_unlock(&mutex);
   if (!done) return 0;
   error = job->error;
-  if (!error && !save(&job->result.account)) error = "Could not save this account on the TV.";
-  if (error) release(&job->result);
-  else {
-    clear_catalog();
+  if (!job->background && !job->restore && !error && !save(&job->result.account))
+    error = "Could not save this account on the TV.";
+  if (error) {
+    if (job->restore) forget_guide();
+    discard_load(job);
+  } else {
+    if (job->background) {
+      /* Same account and filter. Keep active relays and EPG slots alive. */
+      release(&catalog);
+    } else {
+      clear_catalog();
+      if (!job->restore) forget_guide();
+      pagePrune = time(NULL) + XC_EPG_TTL;
+    }
     catalog = job->result;
+    if (job->tmp[0]) {
+      char path[1250];
+      guide_path(path, 0);
+      if (rename(job->tmp, path)) unlink(job->tmp);
+    }
+    refreshAt = (job->saved ? job->saved : time(NULL)) + XC_REFRESH;
+    if (!job->background) restore_pages();
     loaded = 1;
+    free(job);
   }
-  free(job);
   job = NULL;
   return error ? -1 : 1;
 }
@@ -550,14 +615,73 @@ int xc_stream(const char *id, Stream *out) {
 typedef struct {
   int id;
   unsigned request, used;
-  time_t refresh;
+  time_t refresh, expires;
   XcSchedule schedule;
 } Slot;
-static Slot cache[48];
+static Slot cache[XC_SLOTS];
 static unsigned serial;
 
+/* One fixed-size page per LRU slot. A programme response changes at most
+   one page, and a short write can only invalidate that page. */
+static void keep_page(const Slot *s) {
+  if (!catalog.count || !catalog.prefix[0]) return;
+  int i = 0;
+  while (i < XC_SLOTS && s != &cache[i])
+    ++i;
+  if (i == XC_SLOTS) return;
+  char path[1250];
+  guide_path(path, 1);
+  int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW, 0600);
+  if (fd < 0) return;
+  GuidePage p = {
+      .limited = catalog.account.uk_gr_only, .id = s->id, .count = s->schedule.count, .saved = time(NULL)};
+  snprintf(p.prefix, sizeof p.prefix, "%s", catalog.prefix);
+  for (int j = 0; j < p.count; ++j)
+    p.shows[j] = s->schedule.shows[j];
+  off_t pos = (off_t)i * sizeof p;
+  if (pwrite(fd, &p, sizeof p, pos) != sizeof p) (void)ftruncate(fd, pos);
+  close(fd);
+}
+static void restore_pages(void) {
+  char path[1250];
+  guide_path(path, 1);
+  FILE *f = fopen(path, "r+b");
+  if (!f) return;
+  time_t now = time(NULL);
+  int kept = 0;
+  for (int i = 0; i < XC_SLOTS; ++i) {
+    GuidePage p;
+    if (fread(&p, sizeof p, 1, f) != 1) break;
+    Slot *slot = &cache[i];
+    if (p.id > 0 && p.count > 0 && p.count <= 32 && age_ok(now, p.saved, XC_EPG_TTL) &&
+        !memcmp(p.prefix, catalog.prefix, sizeof p.prefix) && p.limited == catalog.account.uk_gr_only) {
+      for (int j = 0; j < p.count; ++j) {
+        XcShow *show = &p.shows[j];
+        if (show->start <= 0 || show->stop <= now || show->start >= show->stop) continue;
+        show->title[sizeof show->title - 1] = 0;
+        slot->schedule.shows[slot->schedule.count++] = *show;
+      }
+      if (slot->schedule.count) {
+        slot->id = p.id;
+        slot->refresh = p.saved + 600;
+        slot->expires = p.saved + XC_EPG_TTL;
+        slot->used = ++serial;
+        ++kept;
+        continue;
+      }
+    }
+    if (p.saved) {
+      memset(&p, 0, sizeof p);
+      if (fseek(f, (long)i * sizeof p, SEEK_SET) || fwrite(&p, sizeof p, 1, f) != 1 || fseek(f, 0, SEEK_CUR))
+        break;
+    }
+  }
+  fclose(f);
+  if (!kept) unlink(path);
+}
+
 static void clear_schedules(void) {
-  for (int i = 0; i < 48; ++i) if (cache[i].request) net_cancel(cache[i].request);
+  for (int i = 0; i < XC_SLOTS; ++i) if (cache[i].request) net_cancel(cache[i].request);
   memset(cache, 0, sizeof cache);
 }
 
@@ -602,13 +726,16 @@ static void epg_ready(int status, const unsigned char *data, size_t len, void *u
       if (s->count == 32) break;
       time_t start = (time_t)js_numstr(obj, "start_timestamp", 0);
       time_t stop = (time_t)js_numstr(obj, "stop_timestamp", 0);
-      if (!start || stop <= now || stop <= start) continue;
+      if (start <= 0 || stop <= now || stop <= start) continue;
       XcShow *show = &s->shows[s->count++];
+      memset(show,0,sizeof *show);
       show->start = start;
       show->stop = stop;
       show_title(js_str(obj, "title", "Untitled"), show->title, sizeof show->title);
     }
     slot->refresh = now + (s->count ? 600 : 300);
+    slot->expires=now+XC_EPG_TTL;
+    keep_page(slot);
   }
   if (!list || !s->count) op_status(2, -1);
   net_json_free(root);
@@ -617,7 +744,7 @@ static void epg_ready(int status, const unsigned char *data, size_t len, void *u
 const XcSchedule *xc_schedule(int id) {
   Slot *oldest = NULL, *hit = NULL;
   int pending = 0;
-  for (int i = 0; i < 48; ++i) {
+  for (int i = 0; i < XC_SLOTS; ++i) {
     Slot *s = &cache[i];
     if (s->request) ++pending;
     else if (!oldest || s->used < oldest->used) oldest = s;
@@ -630,12 +757,18 @@ const XcSchedule *xc_schedule(int id) {
     hit->schedule.pending = 1;
   }
   hit->used = ++serial;
-  if (pending < 3 && !hit->request && time(NULL) >= hit->refresh) {
+  time_t now=time(NULL);
+  if (hit->expires && now>=hit->expires) {
+    hit->schedule.count=0;
+    hit->refresh=hit->expires=0;
+  }
+  if (pending < 3 && !hit->request && now >= hit->refresh) {
     char action[100], url[SB_URL_MAX];
     snprintf(action, sizeof action, "&action=get_short_epg&stream_id=%d&limit=32", id);
     api_url(&catalog.account, action, url);
     hit->request = net_get_timeout(url, 12000, epg_ready, hit);
-    hit->schedule.pending = 1;
+    hit->schedule.pending = hit->request != 0;
+    if (!hit->request) hit->refresh=time(NULL)+10;
   }
   return &hit->schedule;
 }

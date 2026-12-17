@@ -14,6 +14,7 @@
 #include "ui/osk.h"
 #include "ui/text.h"
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -32,7 +33,7 @@ enum { SERVER, USER, PASSWORD, LABEL, COUNTRIES, CONNECT, FORGET };
 
 static struct {
   int active, player, mode, zone, top, tab, firstTab, tiles, expanded;
-  int *rows, n, selected, first, field, offset;
+  int *rows, n, selected, first, field, offset, refreshing;
   char query[96], editing[96], playing[SB_ID];
   XcAccount draft;
   char before[384];
@@ -78,25 +79,116 @@ static void reveal(void) {
   if (G.first + rows > G.n) G.first = G.n > rows ? G.n - rows : 0;
 }
 
-static int matches_search(const XcChannel *ch) {
-  if (!G.query[0] || strcasestr(ch->name, G.query)) return 1;
-  if (G.query[0] >= '0' && G.query[0] <= '9') {
-    char number[16];
-    snprintf(number, sizeof number, "%d", ch->number);
-    return !strcmp(number, G.query);
+/* Fold Greek accents, Latin case and spacing. Keep other UTF-8 scripts
+   searchable and treat the provider's HD labels separately from the name. */
+static void search_key(const char *s, char out[192]) {
+  static const char *letters[] = {"ΑΆαά",    "Ββ",  "Γγ", "Δδ",      "ΕΈεέ", "Ζζ", "ΗΉηή", "Θθ",
+                                  "ΙΊΪιίϊΐ", "Κκ",  "Λλ", "Μμ",      "Νν",   "Ξξ", "ΟΌοό", "Ππ",
+                                  "Ρρ",      "Σσς", "Ττ", "ΥΎΫυύϋΰ", "Φφ",   "Χχ", "Ψψ",   "ΩΏωώ"};
+  static const char *latin[] = {"a", "v", "g", "d", "e", "z", "i", "th", "i", "k",  "l",  "m",
+                                "n", "x", "o", "p", "r", "s", "t", "y",  "f", "ch", "ps", "o"};
+  int n = 0;
+  for (const unsigned char *p = (const unsigned char *)s; *p && n < 189; ++p) {
+    if ((*p == 0xce || *p == 0xcf) && p[1]) {
+      char pair[] = {(char)*p, (char)p[1], 0};
+      ++p;
+      for (int k = 0; k < 24; ++k)
+        if (strstr(letters[k], pair)) {
+          out[n++] = latin[k][0];
+          if (latin[k][1]) out[n++] = latin[k][1];
+          break;
+        }
+    } else if (*p == 0xcc && p[1] == 0x81)
+      ++p;
+    else if (*p >= 128 || *p == '+' || isalnum(*p))
+      out[n++] = (char)tolower(*p);
   }
-  /* Some providers still use the Greek broadcaster's former name. */
-  if (!strcasecmp(G.query, "nikelodeon")) return strcasestr(ch->name, "nickelodeon") != NULL;
-  if (ch->region != 2) return 0;
-  if (!strcasecmp(G.query, "keedoo")) return strcasestr(ch->name, "nickelodeon") != NULL;
-  return !strcasecmp(G.query, "nickelodeon") && strcasestr(ch->name, "keedoo");
+  out[n] = 0;
+}
+static const char *alternate(const char *s, int gr) {
+  if (!strcmp(s, "nikelodeon")) return "nickelodeon";
+  if (!strcmp(s, "bbcone")) return "bbc1";
+  if (!strcmp(s, "bbctwo")) return "bbc2";
+  if (!strcmp(s, "bbcthree")) return "bbc3";
+  if (!strcmp(s, "bbcfour")) return "bbc4";
+  if (!gr) return s;
+  if (!strcmp(s, "keedoo") || !strcmp(s, "nikelonteon")) return "nickelodeon";
+  if (!strcmp(s, "antenna") || !strcmp(s, "antena") || !strcmp(s, "ant1")) return "ant1";
+  if (!strcmp(s, "alfa")) return "alpha";
+  if (!strcmp(s, "sky")) return "skai";
+  if (!strncmp(s, "ept", 3) && strlen(s) == 4 && strchr("123", s[3]))
+    return s[3] == '1' ? "ert1" : s[3] == '2' ? "ert2" : "ert3";
+  return s;
+}
+typedef struct {
+  char key[192], words[12][192];
+  int n;
+} GuideQuery;
+static GuideQuery parse_query(const char *q) {
+  GuideQuery result = {0};
+  search_key(q, result.key);
+  char buf[96], *ctx = NULL;
+  snprintf(buf, sizeof buf, "%s", q);
+  for (char *w = strtok_r(buf, " |/-", &ctx); w && result.n < 12; w = strtok_r(NULL, " |/-", &ctx)) {
+    search_key(w, result.words[result.n]);
+    if (*result.words[result.n]) ++result.n;
+  }
+  return result;
+}
+/* Exact number, exact station / alias, prefix, substring, out-of-order words.
+   Scoring is independent of the provider's listing order and guide coverage. */
+static int search_rank(const XcChannel *ch, const GuideQuery *q) {
+  char num[16], name[192], key[192];
+  snprintf(num, sizeof num, "%d", ch->number);
+  if (!strcmp(num, q->key)) return 1;
+  search_key(ch->name, name);
+  const char *station = strchr(ch->name, '|');
+  search_key(station ? station + 1 : ch->name, key);
+  size_t n = strlen(key);
+  if (n > 3 && !strcmp(key + n - 3, "fhd"))
+    key[n - 3] = 0;
+  else if (n > 2 && (!strcmp(key + n - 2, "hd") || !strcmp(key + n - 2, "sd")))
+    key[n - 2] = 0;
+  int gr = ch->region == 2;
+  const char *term = alternate(q->key, gr), *alias = alternate(key, gr);
+  if (!strcmp(alias, term) || !strcmp(name, q->key)) return 2;
+  if (!strncmp(alias, term, strlen(term)) || !strncmp(key, q->key, strlen(q->key))) return 3;
+  if (strstr(name, q->key) || strstr(alias, term)) return 4;
+  for (int i = 0; i < q->n; ++i)
+    if (!strstr(name, q->words[i]) && !strstr(alias, alternate(q->words[i], gr)) &&
+        !(ch->region == 1 && !strcmp(q->words[i], "uk")) && !(gr && !strcmp(q->words[i], "gr")))
+      return 0;
+  return q->n ? 5 : 0;
+}
+static void search_all(const XcCatalog *c, const GuideQuery *q, int keep) {
+  unsigned char *scores = malloc(c->count);
+  if (!scores) return;
+  int offsets[12] = {0};
+  for (int i = 0; i < c->count; ++i) {
+    int rank = search_rank(&c->channels[i], q);
+    int score = rank ? 2 * rank - 1 + !c->channels[i].guide : 0;
+    scores[i] = (unsigned char)score;
+    if (score) ++offsets[score + 1];
+  }
+  for (int k = 2; k < 12; ++k)
+    offsets[k] += offsets[k - 1];
+  G.n = offsets[11];
+  for (int i = 0; i < c->count; ++i)
+    if (scores[i]) {
+      int pos = offsets[scores[i]]++;
+      G.rows[pos] = i;
+      if (i == keep) G.selected = pos;
+    }
+  free(scores);
 }
 
 static void filter(int keep) {
   const XcCatalog *c = xc_catalog();
   G.first = G.n = G.selected = G.offset = 0;
   if (!G.rows) return;
-  if (G.tab == RECENT || G.tab == FAVORITES) {
+  GuideQuery q=parse_query(G.query);
+  if (G.tab==ALL && *q.key) search_all(c,&q,keep);
+  else if (G.tab == RECENT || G.tab == FAVORITES) {
     ItemList items;
     if (G.tab == RECENT) live_recent(&items);
     else live_pins(&items);
@@ -131,7 +223,6 @@ static void filter(int keep) {
               !(G.tab == SPORTS && strcasestr(group, "sport"))) continue;
         }
         if (category && ch->category != category) continue;
-        if (!matches_search(ch)) continue;
         if (i == keep) G.selected = G.n;
         G.rows[G.n++] = i;
       }
@@ -149,6 +240,7 @@ static void setup(void) {
 }
 
 static void connect_account(void) {
+  G.refreshing = 0;
   G.message = xc_connect(G.draft);
   if (!G.message) G.mode = LOADING;
 }
@@ -202,18 +294,69 @@ void xt_open(int edit, const char *playing) {
   else app_overlay = &overlay;
   if (edit || !xc_configured()) setup();
   else if (xc_catalog()->count) ready();
-  else { setup(); connect_account(); }
+  else {
+    setup();
+    G.message = xc_open_saved();
+    if (!G.message) G.mode = LOADING;
+  }
 }
 
 void xt_tick(float dt) {
   if (!G.active) return;
-  if (G.rows && !xc_catalog()->count) { xt_close(); return; }
-  if (!G.player && app_overlay != &overlay) { xt_close(); return; }
+  if (G.rows && !xc_catalog()->count) {
+    xt_close();
+    return;
+  }
+  if (!G.player && app_overlay != &overlay) {
+    xt_close();
+    return;
+  }
   osk_tick(&G.osk, dt);
+  if (G.mode == GUIDE && !G.player && !player_open()) {
+    if (!G.refreshing) G.refreshing = xc_refresh_due();
+    if (G.refreshing) {
+      const XcCatalog *c = xc_catalog();
+      int row = selected(), id = row >= 0 ? c->channels[row].id : 0;
+      int group = G.tab >= GROUPS ? c->groups[G.tab - GROUPS].id : 0;
+      int result = xc_poll();
+      if (result) G.refreshing = 0;
+      if (result < 0) toast(xc_error(), 3500, NULL);
+      if (result > 0) {
+        free(G.rows);
+        G.rows = malloc(c->count * sizeof *G.rows);
+        if (!G.rows) {
+          setup();
+          G.message = "Insufficient memory for the guide.";
+          return;
+        }
+        if (group) {
+          G.tab = ALL;
+          G.firstTab = 0;
+          for (int i = 0; i < c->group_count; ++i)
+            if (c->groups[i].id == group) G.tab = i + GROUPS;
+        }
+        int keep = -1, offset = G.offset;
+        for (int i = 0; i < c->count; ++i)
+          if (c->channels[i].id == id) {
+            keep = i;
+            break;
+          }
+        filter(keep);
+        G.offset = offset;
+        board_invalidate();
+      }
+    }
+  }
   if (G.mode == LOADING) {
     int status = xc_poll();
-    if (status > 0) { ready(); board_invalidate(); }
-    if (status < 0) { G.mode = FORM; G.message = xc_error(); }
+    if (status > 0) {
+      ready();
+      board_invalidate();
+    }
+    if (status < 0) {
+      G.mode = FORM;
+      G.message = xc_error();
+    }
   }
 }
 
@@ -458,8 +601,8 @@ static void form_draw(void) {
   if (G.mode == SEARCH) {
     label("Search all channels", x, 172, w, 50, 750, WHITE);
     panel(x, 275, w, 82, 16, 1);
-    label(G.editing[0] ? G.editing : "Channel name or number", x+24, 298, w-48, 29, 500, WHITE);
-    label("Choose Done to search    ·    Back to cancel", x, 392, w, 24, 500, MUTED);
+    label(G.editing[0] ? G.editing : "Channel name, alias or number", x+24, 298, w-48, 29, 500, WHITE);
+    label("Try BBC One, ERT1 or ΣΚΑΪ    ·    Done to search", x, 392, w, 24, 500, MUTED);
   } else {
     const char *names[] = { "Server URL", "Username", "Password", "Playlist name", "Channels", "Connect", "Remove account" };
     const char *mask = "••••••••";
@@ -621,6 +764,20 @@ static void tabs(float y) {
   if (!G.player) hit_add(1680, y, 180, 62, focus, NULL, TOP, VIEW);
 }
 
+/* No background probes. A blank position means untried or aged out. */
+static void health(const char *id, float x, float y) {
+  int state = live_reach(id);
+  int preview = lpk_state(id, NULL, 0);
+  if (preview == 2)
+    state = 1;
+  else if (preview == 1)
+    state = 2;
+  else if (preview < 0)
+    state = -1;
+  if (state)
+    gfx_circle(x, y, 7, state < 0 ? RGB(255, 112, 121) : state == 2 ? RGB(255, 197, 84) : RGB(68, 220, 162));
+}
+
 static void schedule_row(int pos, float y, time_t base) {
   const XcChannel *ch = &xc_catalog()->channels[G.rows[pos]];
   int active = G.zone == ROWS && pos == G.selected;
@@ -632,7 +789,9 @@ static void schedule_row(int pos, float y, time_t base) {
   logo(ch, 164, y+7, 145, 53);
   LiveCh live;
   xc_channel(G.rows[pos], &live);
-  if (live_pinned(live.id)) icon_draw("star", 310, y+20, 25, RGB(255,203,55));
+  int pinned=live_pinned(live.id);
+  if (pinned) icon_draw("star", 310, y+8, 25, RGB(255,203,55));
+  health(live.id,322,y+(pinned ? 48 : 33));
   int shown = 0;
   for (int j = 0; j < s->count; ++j) {
     const XcShow *show = &s->shows[j];
@@ -685,6 +844,9 @@ static void tiles(void) {
     const XcChannel *ch = &xc_catalog()->channels[G.rows[pos]];
     float x = 56 + i%PER_PAGE*364, y = 552 + i/PER_PAGE*214;
     panel(x, y, 345, 196, 18, G.zone == ROWS && pos == G.selected);
+    LiveCh live;
+    xc_channel(G.rows[pos],&live);
+    health(live.id,x+319,y+26);
     logo(ch, x+63, y+18, 218, 105);
     label(ch->name, x+18, y+143, 309, 24, 650, WHITE);
     hit_add(x, y, 345, 196, focus, NULL, ROWS, pos);
@@ -724,6 +886,12 @@ void xt_draw(void) {
   gfx_circle(486, 1021, 13, RGB(69,142,255));
   label(G.tiles ? "Guide" : "Tiles", 515, 1004, 138, 26, 550, WHITE);
   label(G.expanded ? "Back to preview" : "Back", 655, 1004, 270, 26, 550, WHITE);
+  gfx_circle(947,1021,7,RGB(68,220,162));
+  label("Played",964,1006,115,23,550,MUTED);
+  gfx_circle(1080,1021,7,RGB(255,197,84));
+  label("Tuning",1097,1006,115,23,550,MUTED);
+  gfx_circle(1213,1021,7,RGB(255,112,121));
+  label("Failed",1230,1006,120,23,550,MUTED);
   char count[80];
   snprintf(count, sizeof count, "%d / %d channels", G.n ? G.selected+1 : 0, G.n);
   text_draw(count, 1856, 1004, 25, 500, MUTED, 0, 460, ALIGN_RIGHT);
