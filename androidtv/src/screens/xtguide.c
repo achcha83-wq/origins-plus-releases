@@ -2,6 +2,8 @@
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/keys.h"
+#include "core/profiles.h"
+#include "core/store.h"
 #include "core/xtream.h"
 #include "platform/plat.h"
 #include "screens/board.h"
@@ -33,6 +35,10 @@ enum { SERVER, USER, PASSWORD, LABEL, COUNTRIES, CONNECT, FORGET };
 
 static struct {
   int active, player, mode, zone, top, tab, firstTab, tiles, expanded;
+  int *order, nTabs, prefix, holding, moving, startPos, startFirst;
+  double pressedAt;
+  char owner[12], *savedOrder;
+  unsigned orderSerial;
   int *rows, n, selected, first, field, offset, refreshing;
   char query[96], editing[96], playing[SB_ID];
   XcAccount draft;
@@ -77,6 +83,147 @@ static void reveal(void) {
   int rows = page_size();
   if (G.selected >= G.first + rows) G.first = G.selected - rows + 1;
   if (G.first + rows > G.n) G.first = G.n > rows ? G.n - rows : 0;
+}
+
+/* Filter IDs stay put. Only the display positions move. Built-in keys don't
+   depend on language, and provider groups use IDs instead of names or indices. */
+static const char *const tab_keys[GROUPS] = {
+  "all", "fav", "recent", "uk", "gr", "sport", "news", "movies", "kidsgr", "kids"
+};
+
+static int tab_position(void) {
+  for (int i = 0; i < G.nTabs; ++i)
+    if (G.order[i] == G.tab) return i;
+  return 0;
+}
+
+static int tab_id(const char *key) {
+  for (int i = 0; i < GROUPS; ++i)
+    if (!strcmp(key, tab_keys[i])) return i;
+  char *end;
+  long id = strtol(key, &end, 10);
+  if (!id || *end || end - key > 11) return -1;
+  const XcCatalog *c = xc_catalog();
+  for (int i = 0; i < c->group_count; ++i)
+    if (c->groups[i].id == id) return i + GROUPS;
+  return -1;
+}
+
+static int load_order(void) {
+  int count = GROUPS + xc_catalog()->group_count;
+  const char *saved = store_get("liveTabOrder", "");
+  char *copy = strdup(saved);
+  unsigned char *used = calloc(count, 1);
+  int *order = malloc(count * sizeof *order);
+  if (!order || !used || !copy) {
+    free(order); free(used); free(copy);
+    return 0;
+  }
+  int n = 0;
+  char *next;
+  for (char *key = strtok_r(copy, ",", &next); key && n < count; key = strtok_r(NULL, ",", &next)) {
+    int tab = tab_id(key);
+    if (tab < 0 || used[tab]) continue;
+    used[tab] = 1;
+    order[n++] = tab;
+  }
+  /* Missing groups drop out and new ones follow the saved prefix. */
+  G.prefix = n;
+  for (int i = 0; i < count; ++i) if (!used[i]) order[n++] = i;
+  free(used);
+  free(G.order);
+  free(G.savedOrder);
+  G.order = order;
+  G.nTabs = n;
+  G.savedOrder = copy;
+  memcpy(copy, saved, strlen(saved) + 1);
+  G.orderSerial = store_serial();
+  snprintf(G.owner, sizeof G.owner, "%s", profiles_active());
+  G.moving = G.holding = 0;
+  G.firstTab = 0;
+  return 1;
+}
+
+static void move_tab(int step) {
+  int pos = tab_position(), dest = pos + step;
+  if (dest < 0 || dest >= G.nTabs) return;
+  G.order[pos] = G.order[dest];
+  G.order[dest] = G.tab;
+}
+
+static void cancel_move(void) {
+  if (G.moving) {
+    int pos = tab_position();
+    while (pos != G.startPos) {
+      int step = pos > G.startPos ? -1 : 1;
+      G.order[pos] = G.order[pos + step];
+      pos += step;
+    }
+    G.order[pos] = G.tab;
+    G.firstTab = G.startFirst;
+  }
+  G.moving = G.holding = 0;
+}
+
+static int order_changed(void) {
+  return strcmp(G.owner, profiles_active()) || strcmp(G.savedOrder, store_get("liveTabOrder", ""));
+}
+
+static void save_order(void) {
+  if (order_changed()) {
+    cancel_move();
+    load_order();
+    toast("The profile changed. Please move the category again.", 3000, NULL);
+    return;
+  }
+  int pos = tab_position();
+  if (pos == G.startPos) { G.moving = 0; return; }
+  /* Don't export the entire provider catalogue for a move among the shortcuts. */
+  int n = pos > G.startPos ? pos + 1 : G.startPos + 1;
+  if (n < G.prefix) n = G.prefix;
+  if (n < GROUPS) n = GROUPS;
+  size_t cap = (size_t)n * 12 + 1;
+  char *saved = malloc(cap);
+  if (!saved) { toast("Unable to save the category order.", 2500, NULL); return; }
+  size_t len = 0;
+  for (int i = 0; i < n; ++i) {
+    int id = G.order[i];
+    if (i) saved[len++] = ',';
+    if (id < GROUPS) len += snprintf(saved + len, cap - len, "%s", tab_keys[id]);
+    else len += snprintf(saved + len, cap - len, "%d", xc_catalog()->groups[id - GROUPS].id);
+  }
+  store_set("liveTabOrder", saved);
+  free(G.savedOrder);
+  G.savedOrder = saved;
+  G.orderSerial = store_serial();
+  G.prefix = n;
+  G.moving = 0;
+  toast("Category order saved for this profile", 1800, NULL);
+}
+
+static void activate_tab(void) {
+  if (can_expand()) {
+    G.expanded = 1;
+    G.tiles = 0;
+    reveal();
+  }
+  if (G.n) G.zone = ROWS;
+}
+
+static void tab_tick(void) {
+  if (G.orderSerial != store_serial() && !G.moving && !G.holding) {
+    if (order_changed()) load_order();
+    else G.orderSerial = store_serial();
+  }
+  if (!G.holding) return;
+  if (!app_ok_down()) {
+    G.holding = 0;
+    if (!G.moving) activate_tab();
+  } else if (!G.moving && app_hold_k(G.pressedAt) >= 1) {
+    G.moving = 1;
+    G.startPos = tab_position();
+    G.startFirst = G.firstTab;
+  }
 }
 
 /* Fold Greek accents, Latin case and spacing. Keep other UTF-8 scripts
@@ -244,11 +391,20 @@ static void connect_account(void) {
   if (!G.message) G.mode = LOADING;
 }
 
+static int prepare_guide(void) {
+  free(G.rows);
+  G.rows = malloc(xc_catalog()->count * sizeof *G.rows);
+  if (G.rows && load_order()) return 1;
+  free(G.rows);
+  G.rows = NULL;
+  setup();
+  G.message = "Insufficient memory for the guide.";
+  return 0;
+}
+
 static void ready(void) {
   const XcCatalog *c = xc_catalog();
-  free(G.rows);
-  G.rows = malloc(c->count * sizeof *G.rows);
-  if (!G.rows) { setup(); G.message = "Insufficient memory for the guide."; return; }
+  if (!prepare_guide()) return;
   G.mode = GUIDE;
   G.tab = G.firstTab = G.zone = G.expanded = 0;
   G.query[0] = 0;
@@ -263,6 +419,7 @@ static void ready(void) {
 
 void xt_close(void) {
   if (!G.active) return;
+  cancel_move();
   if (G.player && app_overlay == &overlay && xc_catalog()->count) {
     G.player = 0;
     G.zone = G.n ? ROWS : TABS;
@@ -271,6 +428,8 @@ void xt_close(void) {
   if (app_overlay == &overlay) app_overlay = NULL;
   xc_cancel();
   free(G.rows);
+  free(G.order);
+  free(G.savedOrder);
   memset(&G, 0, sizeof G);
 }
 
@@ -311,7 +470,9 @@ void xt_tick(float dt) {
     return;
   }
   osk_tick(&G.osk, dt);
-  if (G.mode == GUIDE && !G.player && !player_open()) {
+  if (G.mode == GUIDE) tab_tick();
+  /* Keep the catalogue stable until the current press or edit finishes. */
+  if (G.mode == GUIDE && !G.player && !player_open() && !G.holding && !G.moving) {
     if (!G.refreshing) G.refreshing = xc_refresh_due();
     if (G.refreshing) {
       const XcCatalog *c = xc_catalog();
@@ -321,13 +482,7 @@ void xt_tick(float dt) {
       if (result) G.refreshing = 0;
       if (result < 0) toast(xc_error(), 3500, NULL);
       if (result > 0) {
-        free(G.rows);
-        G.rows = malloc(c->count * sizeof *G.rows);
-        if (!G.rows) {
-          setup();
-          G.message = "Insufficient memory for the guide.";
-          return;
-        }
+        if (!prepare_guide()) return;
         if (group) {
           G.tab = ALL;
           G.firstTab = 0;
@@ -380,6 +535,7 @@ void xt_text(const char *s) {
 }
 
 int xt_back(void) {
+  if (G.moving || G.holding) { cancel_move(); return 1; }
   if (G.osk.open) {
     osk_close(&G.osk);
     if (G.mode == SEARCH) G.mode = GUIDE;
@@ -518,6 +674,12 @@ int xt_key(int k) {
   }
   if (G.mode != GUIDE) { form_key(k); return 1; }
   int step = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
+  if (G.moving) {
+    if (step) move_tab(step);
+    else if (k == K_OK && !G.holding) save_order();
+    return 1;
+  }
+  if (G.holding) return 1;
   if (k == K_GREEN) favorite();
   else if (k == K_BLUE) toggle_tiles();
   else if (k == K_RED && !G.player) { G.top = FIND; top_action(); }
@@ -526,19 +688,20 @@ int xt_key(int k) {
     if (k == K_DOWN) G.zone = TABS;
     if (k == K_OK) top_action();
   } else if (G.zone == TABS) {
-    if (step) change_tab(G.tab + step);
+    int pos = tab_position();
+    if (step && pos+step >= 0 && pos+step < G.nTabs) change_tab(G.order[pos+step]);
     if (k == K_UP && !G.player) { G.zone = TOP; G.top = PROVIDER; }
-    /* A pointer click also delivers K_OK. Focus and Down keep the preview. */
-    if (k == K_OK && can_expand()) {
-      G.expanded = 1;
-      G.tiles = 0;
-      reveal();
+    /* Both a remote press and a pointer press use OK. Only a tap activates. */
+    if (k == K_OK) {
+      if (app_ok_down()) {
+        G.pressedAt = app_now();
+        G.holding = 1;
+      } else activate_tab();
     }
-    if ((k == K_DOWN || k == K_OK) && G.n) G.zone = ROWS;
+    if (k == K_DOWN && G.n) G.zone = ROWS;
     if (k == K_CH_UP || k == K_CH_DOWN) {
-      int tab = G.tab + (k == K_CH_DOWN ? 8 : -8);
-      int last = GROUPS + xc_catalog()->group_count - 1;
-      change_tab(tab < 0 ? 0 : tab > last ? last : tab);
+      int next = pos + (k == K_CH_DOWN ? 8 : -8);
+      change_tab(G.order[next < 0 ? 0 : next >= G.nTabs ? G.nTabs-1 : next]);
     }
   } else if (k == K_OK || k == K_PLAY) watch();
   else if (k == K_UP && (G.selected == 0 || (G.tiles && G.selected < PER_PAGE))) G.zone = TABS;
@@ -563,7 +726,7 @@ static void focus_key(int row, int col) {
 }
 
 static void focus(int zone, int i) {
-  if (G.osk.open) return;
+  if (G.osk.open || G.moving || G.holding) return;
   if (G.mode != GUIDE) { G.field = i; return; }
   G.zone = zone;
   if (zone == ROWS) G.selected = i;
@@ -740,21 +903,61 @@ static float tab_width(int i) {
   return w > 470 ? 470 : w;
 }
 
+static void move_action(int key, int unused) {
+  (void)unused;
+  if (G.moving) xt_key(key);
+}
+
+static float tab_span(int pos) {
+  int id = G.order[pos];
+  return tab_width(id) + (G.moving && id == G.tab ? 72 : 0);
+}
+
 static void tabs(float y) {
-  if (G.firstTab > G.tab) G.firstTab = G.tab;
-  float extent = 0;
-  for (int i = G.firstTab; i <= G.tab; ++i) extent += tab_width(i);
-  while (extent > 1590 && G.firstTab < G.tab) extent -= tab_width(G.firstTab++);
+  int pos = tab_position();
+  /* Walk back only as far as one screen, even after a long jump. */
+  int first = pos;
+  float extent = tab_span(pos);
+  while (first > G.firstTab) {
+    float w = tab_span(first - 1);
+    if (extent + w > 1590) break;
+    extent += w;
+    --first;
+  }
+  G.firstTab = first;
   float x = 56;
-  for (int i = G.firstTab; i < GROUPS + xc_catalog()->group_count; ++i) {
-    float w = tab_width(i);
+  for (int j = G.firstTab; j < G.nTabs; ++j) {
+    int i = G.order[j];
+    float w = tab_span(j);
     if (x+w > 1650) break;
     int active = G.tab == i;
-    if (active) panel(x, y, w-6, 62, 18, G.zone == TABS);
-    if (active && G.zone != TABS) gfx_ring(x, y, w-6, 62, 18, 2, col_alpha(ACC2, .7f));
-    label(tab_name(i), x+21, y+13, w-39, 27, 650, active ? WHITE : WHITE_A(210));
-    hit_add(x, y, w-6, 62, focus, NULL, TABS, i);
+    if (active && G.moving) {
+      uint32_t ink = RGB(34, 20, 62);
+      gfx_rrect(x, y, w-6, 62, 18, WHITE);
+      gfx_ring(x, y, w-6, 62, 18, 4, ACC2);
+      if (j) icon_draw("k_left", x+15, y+18, 26, ink);
+      if (j+1 < G.nTabs) icon_draw("k_right", x+w-47, y+18, 26, ink);
+      label(tab_name(i), x+57, y+13, w-111, 27, 700, ink);
+      hit_act(x, y, 51, 62, move_action, K_LEFT, 0);
+      hit_act(x+51, y, w-108, 62, move_action, K_OK, 0);
+      hit_act(x+w-57, y, 51, 62, move_action, K_RIGHT, 0);
+    } else {
+      if (active) panel(x, y, w-6, 62, 18, G.zone == TABS);
+      if (active && G.zone != TABS) gfx_ring(x, y, w-6, 62, 18, 2, col_alpha(ACC2, .7f));
+      label(tab_name(i), x+21, y+13, w-39, 27, 650, active ? WHITE : WHITE_A(210));
+      if (active && G.holding) {
+        float progress = app_hold_k(G.pressedAt);
+        if (progress > 0) gfx_rrect(x+16, y+53, (w-38)*progress, 4, 2, WHITE);
+      }
+      if (!G.moving) hit_add(x, y, w-6, 62, focus, NULL, TABS, i);
+    }
     x += w;
+  }
+  if (G.moving) {
+    char position[40];
+    snprintf(position, sizeof position, "%d / %d", pos+1, G.nTabs);
+    text_draw(position, 1856, y+14, 26, 650, WHITE, 0, 190, ALIGN_RIGHT);
+    return;
   }
   panel(1680, y, 180, 62, 18, G.zone == TOP && G.top == VIEW);
   label(G.tiles ? "TV guide" : "Tiles", 1742, y+16, 114, 23, 650, WHITE);
@@ -879,6 +1082,24 @@ void xt_draw(void) {
   tabs(tab_y);
   if (G.tiles) tiles();
   else grid(now, tab_y);
+  if (G.moving) {
+    /* No underlying channel or header hits while placing a category. */
+    hit_shield(0, 0, SB_W, tab_y);
+    hit_shield(0, tab_y+62, SB_W, SB_H-tab_y-62);
+    icon_draw("k_left", 57, 1007, 28, ACC2);
+    icon_draw("k_right", 91, 1007, 28, ACC2);
+    label("Move category", 135, 1004, 245, 26, 650, WHITE);
+    gfx_ring(400, 1001, 62, 40, 10, 2, WHITE_A(194));
+    label("OK", 411, 1006, 52, 23, 700, WHITE);
+    label("Save", 479, 1004, 110, 26, 550, WHITE);
+    gfx_ring(617, 1001, 88, 40, 10, 2, WHITE_A(194));
+    label("Back", 630, 1006, 77, 23, 700, WHITE);
+    label("Cancel", 722, 1004, 160, 26, 550, WHITE);
+    hit_act(385, 985, 199, 73, move_action, K_OK, 0);
+    hit_act(602, 985, 238, 73, move_action, K_BACK, 0);
+    text_draw("This profile only", 1856, 1004, 25, 500, MUTED, 0, 520, ALIGN_RIGHT);
+    return;
+  }
   gfx_ring(56, 1001, 62, 40, 10, 2, WHITE_A(194));
   label("OK", 67, 1006, 52, 23, 700, WHITE);
   label(can_expand() ? "Expand" : G.zone == ROWS ? "Watch" : "Select", 136, 1004, 116, 26, 550, WHITE);
@@ -886,7 +1107,7 @@ void xt_draw(void) {
   label("Favorite", 309, 1004, 150, 26, 550, WHITE);
   gfx_circle(486, 1021, 13, RGB(69,142,255));
   label(G.tiles ? "Guide" : "Tiles", 515, 1004, 138, 26, 550, WHITE);
-  label(G.expanded ? "Back to preview" : "Back", 655, 1004, 270, 26, 550, WHITE);
+  label(G.zone == TABS ? "Hold OK to move" : G.expanded ? "Back to preview" : "Back", 655, 1004, 270, 26, 550, WHITE);
   gfx_circle(947,1021,7,RGB(68,220,162));
   label("Played",964,1006,115,23,550,MUTED);
   gfx_circle(1080,1021,7,RGB(255,197,84));

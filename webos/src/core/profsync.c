@@ -75,11 +75,19 @@ cJSON *profsync_bundle(const char *id) {
   src_close(&s); return b; }
 static int take_triple(const cJSON *a, const cJSON **v, long long *r, const char **by) { if (!cJSON_IsArray(a) || cJSON_GetArraySize(a) < 3) return 0; *v = cJSON_GetArrayItem(a, 0); const cJSON *rr = cJSON_GetArrayItem(a, 1), *bb = cJSON_GetArrayItem(a, 2);
   if (!cJSON_IsNumber(rr) || !cJSON_IsString(bb) || rr->valuedouble < 0) return 0; *r = (long long)rr->valuedouble; *by = bb->valuestring; return 1; }
+/* The guide syncs built-in keys and up to 10,000 numeric category IDs.
+   Keep the existing short limit for every other preference. */
+static int valid_pref(const char *key, const cJSON *value) {
+  if (!cJSON_IsString(value)) return 0;
+  const char *s = value->valuestring;
+  if (strcmp(key, "liveTabOrder")) return strlen(s) < 64;
+  return strlen(s) <= 128 * 1024 && !s[strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789,-")];
+}
 int profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer) {
   if (!cJSON_IsObject(b)) return 0; Src s; if (!src_open(&s, id)) return 0; int ch = 0, mine = 0;
   const cJSON *k = cJSON_GetObjectItemCaseSensitive(b, "k"), *e;
   /* the preferences, one by one */
-  cJSON_ArrayForEach(e, k) { const cJSON *v; long long r; const char *by; if (!e->string || !travels(e->string) || !take_triple(e, &v, &r, &by) || !cJSON_IsString(v) || strlen(v->valuestring) >= 64) continue;
+  cJSON_ArrayForEach(e, k) { const cJSON *v; long long r; const char *by; if (!e->string || !travels(e->string) || !take_triple(e, &v, &r, &by) || !valid_pref(e->string, v)) continue;
     profiles_saw_rev(r); const char *lby; long long lr = rev_get(id, e->string, &lby); const cJSON *cur = src_get(&s, e->string);
     if (newer(r, by, lr, lby)) { if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, e->string, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, e->string, r, by); }
     else if (newer(lr, lby, r, by)) mine = 1; }

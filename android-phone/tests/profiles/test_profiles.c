@@ -317,9 +317,35 @@ static void test_addons(void) {
     int ch = back ? profsync_merge_bundle(b, back, NULL) : 0; profiles_use(b); wait_switch();
     CHECK(ch == 0 && !strcmp(store_get("adOn_com.a", ""), "true"), "an older entry from the account never undoes a newer switch here");
     cJSON_Delete(back); cJSON_Delete(it); cJSON_Delete(bb); profiles_use(PROF_MAIN); wait_switch(); } }
+static void test_live_tab_order(void) {
+  fresh(); seed_account("acct0010tabs"); profsync_init(); profiles_account_enter("acct0010tabs");
+  char id[12], name[40], opened[40];
+  CHECK(profiles_add("Test", 1, 2, id, sizeof id), "second viewer for the guide");
+  store_set("liveTabOrder", "fav,all,recent");
+  const char *order = "gr,uk,all,fav,recent,sport,news,movies,kidsgr,kids,1001,1002,1003,1004";
+  cJSON *bundle = bundle_of("liveTabOrder", order, 803, "tv001");
+  snprintf(name, sizeof name, "prefs:%s", id);
+  cJSON *sealed = carry_wrap(name, bundle, "2026-12-17T10:00:00.000Z");
+  cJSON *back = sealed ? carry_unwrap(sealed, opened, sizeof opened) : NULL;
+  CHECK(back && !strcmp(name, opened) && profsync_merge_bundle(id, back, NULL) == 1,
+        "an order longer than 63 characters arrives for an inactive profile");
+  CHECK(!strcmp(store_get("liveTabOrder", ""), "fav,all,recent"), "main retains its own guide");
+  profiles_use(id); wait_switch();
+  CHECK(!strcmp(store_get("liveTabOrder", ""), order), "order survives switching viewers");
+  store_set("liveTabOrder", "recent,gr,all");
+  CHECK(back && !profsync_merge_bundle(id, back, NULL), "stale guide order cannot undo an edit");
+  cJSON *out = profsync_bundle(id), *keys = cJSON_GetObjectItemCaseSensitive(out, "k");
+  const cJSON *value = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(keys, "liveTabOrder"), 0);
+  CHECK(cJSON_IsString(value) && !strcmp(value->valuestring, "recent,gr,all"), "new order goes into the profile bundle");
+  cJSON *invalid = bundle_of("subsLang", order, 999, "tv001");
+  CHECK(!profsync_merge_bundle(id, invalid, NULL), "unrelated preference limit is unchanged");
+  cJSON_Delete(invalid); cJSON_Delete(out); cJSON_Delete(back); cJSON_Delete(sealed); cJSON_Delete(bundle);
+  profiles_use(PROF_MAIN); wait_switch();
+  CHECK(!strcmp(store_get("liveTabOrder", ""), "fav,all,recent"), "other viewer's save stays separate");
+}
 int main(void) {
   snprintf(dir, sizeof dir, "%s/sb-profiles-test-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
-  test_rule1(); test_routing(); test_lock(); test_merge(); test_parking(); test_recovery(); test_sync(); test_sets(); test_carry(); test_cap(); test_addons();
+  test_rule1(); test_routing(); test_lock(); test_merge(); test_parking(); test_recovery(); test_sync(); test_sets(); test_carry(); test_cap(); test_addons(); test_live_tab_order();
   char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
   printf(fails ? "%d of %d checks FAILED\n" : "all ok (%d checks)\n", fails ? fails : checks, checks); return fails ? 1 : 0;
 }

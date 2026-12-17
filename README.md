@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.21
+## Download 1.2.22
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/tv.stremioorigin.iptv_1.2.21_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.22/tv.stremioorigin.iptv_1.2.22_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.22/Origins-Plus-1.2.22-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.22/Origins-Plus-1.2.22-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.22/Origins-Plus-1.2.22-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.22/Origins-Plus-1.2.22-SHA256.txt)
 
 ## First launch
 
@@ -57,6 +57,8 @@ Choose **For you**, **Movies**, **Series** or **Because you watched**. The last 
 - Unfinished titles use the time remaining. Series use the current or next unwatched episode. **About** marks estimates based on the usual episode length or progress. Titles with no usable duration stay out of timed results.
 
 ## Live TV
+
+- **Rearrange categories** by highlighting one and holding **OK** or the centre button until the arrows appear. Press **Left** or **Right** to move it, **OK** to save or **Back** to cancel. A short press works as before. Each profile keeps its own order. With cloud sync enabled, category IDs sync in the encrypted profile preferences. IPTV credentials stay on the device.
 
 - Fire TV can take over a channel that is still loading in the preview. The player retries a failed first connection and reconnects after temporary interruptions.
 - A saved guide opens from this device. Listings refresh after 10 minutes and expire after two hours. The channel list refreshes after 15 minutes and its saved copy expires after six hours. Removing or changing the account clears saved listings.
