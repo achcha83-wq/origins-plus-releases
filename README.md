@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.18
+## Download 1.2.19
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/tv.stremioorigin.iptv_1.2.18_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.19/tv.stremioorigin.iptv_1.2.19_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.19/Origins-Plus-1.2.19-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.19/Origins-Plus-1.2.19-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.19/Origins-Plus-1.2.19-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.19/Origins-Plus-1.2.19-SHA256.txt)
 
 ## First launch
 
@@ -40,7 +40,11 @@ On LG, Android TV, Fire TV and the local Mac build, open **Settings → Playback
 
 ## Tonight on TV
 
-Open Tonight in the top bar on LG, Android TV and Fire TV. Choose movies or series, ask Surprise Me to highlight one new title, or explore recommendations based on a recent watch. OK opens the details page. The history-based section appears when the current profile has a qualifying title.
+Choose **For you**, **Movies**, **Series** or **Because you watched**. The last option appears when the profile has a recent watch. **Surprise Me** highlights one suggestion, and OK opens its details.
+
+- Open **Tonight** on LG, Android TV, Fire TV or the local Mac build. Press Up from any category or click **Any time** in the top right.
+- Choose 15, 30, 45, 60, 90 or 120 minutes. The limit applies to every category and **Surprise Me**. Reopening Tonight restores **Any time**.
+- Unfinished titles use the time remaining. Series use the current or next unwatched episode. **About** marks estimates based on the usual episode length or progress. Titles with no usable duration stay out of timed results.
 
 ## Live TV
 
