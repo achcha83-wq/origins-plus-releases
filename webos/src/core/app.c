@@ -89,7 +89,7 @@ static char fromStartOnce[160];
 void app_play_from_start(const Item *it) {
   CwInfo ci; const char *vid = it->videoId[0] ? it->videoId : (lib_cw_info(it, &ci) ? ci.vid : it->id);
   snprintf(fromStartOnce, sizeof fromStartOnce, "%s|%s", it->id, vid);
-  Stream st; if (sb_resume_stream(it->id, vid, &st)) { app_play(&st, it->type, it->id, vid, 1); return; }
+  Stream st; if (sb_resume_stream(it->type, it->id, vid, &st)) { app_play(&st, it->type, it->id, vid, 1); return; }
   if (best_on()) { fprintf(stderr, "[app] from the beginning: no stream kept for %s on this TV, the best one from the start\n", vid); player_cast_best(it->type, it->id, vid, 0); return; } /* (none kept here, watched elsewhere: the best stream, straight in, as Play does) */
   if (it->ep) { extern void detail_open_streams(const char *vid); detail_open_streams(vid); return; }
   DetailParams p; memset(&p, 0, sizeof p); p.it = *it; if (strcmp(vid, it->id)) snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid); p.openStreams = 1; app_go(SCR_DETAIL, &p, 0);
@@ -931,7 +931,7 @@ void app_open_item(const Item *it) {
   if (live_type(it->type)) { /* a channel: straight to a stream that sends a picture (All channels: its page) */
     if (!strcmp(it->id, LIVE_ALL_ID)) { hub_open(0, NULL); return; } /* the live hub */
     const Item *row = NULL; int n = (SCR == SCR_HOME || SCR == SCR_DISC) ? board_row_items(it->id, &row) : 0; live_start(it, row, n, 0); return; }
-  if (it->cw) { Stream st; if (sb_resume_stream(it->id, it->videoId, &st)) { app_play(&st, it->type, it->id, it->videoId, 0); return; }
+  if (it->cw) { Stream st; if (sb_resume_stream(it->type, it->id, it->videoId, &st)) { app_play(&st, it->type, it->id, it->videoId, 0); return; }
     /* nothing kept on this TV (watched on a phone, the web, another TV, or the kept one no longer good): with best stream
        on, the best stream straight in, as the title page's Play, at the account's place (a new episode from its start);
        a series only with its episode known, else the title page as before */
@@ -943,11 +943,11 @@ void app_open_item(const Item *it) {
    Watching card with its stream kept on this TV, or with best stream on and its episode known. Worked out again only when
    the card changes or the player closes (the kept stream's check is not for every frame) */
 int app_ok_plays(const Item *it) {
-  static char kid[SB_ID * 2 + 8]; static int last, po = -1; char k[sizeof kid]; int p = player_open();
-  snprintf(k, sizeof k, "%s|%s|%d|%d", it->id, it->videoId, it->cw, best_on()); if (!strcmp(k, kid) && p == po) return last; snprintf(kid, sizeof kid, "%s", k); po = p;
+  static char kid[SB_ID + SB_VID + 32]; static int last, po = -1; char k[sizeof kid]; int p = player_open();
+  snprintf(k, sizeof k, "%llx|%s|%s|%d|%d", sb_stream_filter(it->type), it->id, it->videoId, it->cw, best_on()); if (!strcmp(k, kid) && p == po) return last; snprintf(kid, sizeof kid, "%s", k); po = p;
   if (live_type(it->type)) return last = strcmp(it->id, LIVE_ALL_ID) != 0;
   if (!it->cw) return last = 0;
-  Stream st; if (sb_resume_stream(it->id, it->videoId, &st)) return last = 1;
+  Stream st; if (sb_resume_stream(it->type, it->id, it->videoId, &st)) return last = 1;
   return last = best_on() && it->videoId[0] && (strcmp(it->type, "series") || strcmp(it->videoId, it->id)); }
 /* Play from Home (Settings, Playback, under the best stream): on Home, OK on a title plays it (where OK already plays,
    as before; a film its best stream; a series the episode it is at, else its page opens and plays its Play once it

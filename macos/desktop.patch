@@ -1,3 +1,12 @@
+--- a/src/core/app.h
++++ b/src/core/app.h
+@@ -112,5 +112,5 @@
+ #define NAV_LIVE 5      /* opens the guide over the current page */
+ #define NAV_TONIGHT 6
+-#if defined(SB_WEBOS) || defined(SB_ANDROIDTV) || defined(SB_TV_TEST)
++#if defined(SB_WEBOS) || defined(SB_ANDROIDTV) || defined(SB_MAC) || defined(SB_TV_TEST)
+ #define NAV_LAST NAV_TONIGHT
+ #else
 --- a/src/core/applog.c
 +++ b/src/core/applog.c
 @@ -343,5 +343,7 @@

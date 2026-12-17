@@ -1081,7 +1081,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   const cJSON *subs = js_arr(s, "subtitles"); o->nsubs = subs ? cJSON_GetArraySize(subs) : 0; if (o->nsubs) stream_subs_keep(o->url[0] ? o->url : o->ext, subs, addon);
   return 1;
 }
-typedef struct { unsigned tok; int pending, total, cancelled, count, keep; char vid[SB_VID]; StreamPartCb part; StreamDoneCb done; StreamAnsCb ans; void *ud; cJSON *own; } StreamReq;
+typedef struct { unsigned tok; int pending, total, cancelled, count, keep, vod; AudioMask audioFilter; char vid[SB_VID]; StreamPartCb part; StreamDoneCb done; StreamAnsCb ans; void *ud; cJSON *own; } StreamReq;
 /* an addon's answer asked by Taste's "plays here" check, kept 10 minutes: the stream list opened soon after takes it
    instead of asking that addon again (never older: an addon's links may not last) */
 #define KEPT_N 6
@@ -1094,7 +1094,18 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamReq *r = p->req; const cJSON *s;
   StreamGroup g; copy_str(g.name, sizeof g.name, p->name); int na = arr ? cJSON_GetArraySize(arr) : 0; if (!r->ans && na > 40) na = 40; /* the best-stream pick reads all of them, as the web does: a 4K-first addon lists its 1080p files late */
   g.items = calloc(na ? na : 1, sizeof(Stream)); g.n = 0;
-  if (arr) cJSON_ArrayForEach(s, arr) { if (g.n >= na) break; if (stream_parse(&g.items[g.n], s, p->name)) g.n++; }
+  /* Apply the same rule to fresh, preloaded, embedded and single-provider
+     results. Rejected entries consume none of the per-provider limit. */
+  if (g.items && arr) cJSON_ArrayForEach(s, arr) {
+    if (g.n >= na) break;
+    Stream *row = &g.items[g.n];
+    if (!stream_parse(row, s, p->name)) continue;
+    if (r->vod) {
+      row->audioTags = sb_stream_audio(s, row);
+      if (!sb_stream_allowed(r->audioFilter, row)) continue;
+    }
+    ++g.n;
+  }
   r->total += g.n; if (g.n) r->part(&g, p->idx, r->ud); else free(g.items);
 }
 static void stream_part_done(StreamPart *p) {
@@ -1137,6 +1148,8 @@ int sb_stream_addons(const char *type, const char *vid, char (*names)[96], int m
 /* only >= 0: that one of the addons serving the video (in the user's order), alone */
 static unsigned streams_req(const char *type, const char *vid, int only, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans, void *ud) {
   cJSON *a = sb_addons(); StreamReq *r = calloc(1, sizeof *r); r->tok = ++streamTok; r->part = part; r->done = done; r->ans = ans; r->ud = ud; r->keep = probeNext; copy_str(r->vid, sizeof r->vid, vid);
+  r->vod = !strcmp(type, "movie") || !strcmp(type, "series");
+  r->audioFilter = sb_stream_filter(type);
   const cJSON *own = video_streams(type, vid);
   if (own && only > 0) own = NULL, a = NULL; /* (its own list is the one group) */
   if (own) { r->own = cJSON_Duplicate(own, 1); StreamPart *p = calloc(1, sizeof *p); p->req = r; copy_str(p->name, sizeof p->name, T("This title")); r->pending = r->count = 1;
@@ -1169,20 +1182,35 @@ static const char *addon_tu(const char *name) {
   cJSON_ArrayForEach(ad, a) if (sb_addon_on(ad) && !strcmp(addon_name(ad), name)) return js_str(ad, "transportUrl", NULL);
   return NULL;
 }
-int sb_resume_stream(const char *id, const char *vid, Stream *out) {
+int sb_resume_stream(const char *type, const char *id, const char *vid, Stream *out) {
   char k[200]; snprintf(k, sizeof k, "%s_%s", id, vid); const cJSON *all = store_node("streams"), *s = all ? cJSON_GetObjectItemCaseSensitive(all, k) : NULL; if (!s) return 0;
   if (!resume_valid(s)) { fprintf(stderr, "[resume] %s: the remembered stream (%s) is not this account's, or its addon is gone or set up again since: not used\n", k, js_str(s, "addon", "?")); return 0; }
   memset(out, 0, sizeof *out); copy_str(out->url, sizeof out->url, js_str(s, "url", "")); copy_str(out->name, sizeof out->name, js_str(s, "name", "")); copy_str(out->addon, sizeof out->addon, js_str(s, "addon", ""));
   copy_str(out->title, sizeof out->title, js_str(s, "title", "")); out->p2p = !strncmp(out->url, "p2p://", 6);
   copy_str(out->hdrs, sizeof out->hdrs, js_str(s, "hdrs", "")); copy_str(out->rhdrs, sizeof out->rhdrs, js_str(s, "rhdrs", "")); copy_str(out->binge, sizeof out->binge, js_str(s, "binge", ""));
   copy_str(out->filename, sizeof out->filename, js_str(s, "filename", "")); copy_str(out->hash, sizeof out->hash, js_str(s, "hash", "")); out->size = js_num(s, "size", 0);
-  return out->url[0] != 0;
+  AudioMask filter = sb_stream_filter(type);
+  out->audioTags = sb_audio_decode(js_str(s, "audioCodes", ""));
+  if (filter && !out->audioTags) {
+    out->audioTags = sb_stream_audio(NULL, out);
+    /* Older local builds only distinguished English, Greek and other. */
+    int old = (int)js_num(s, "audioTags", 0);
+    if (old & 1) out->audioTags |= sb_audio_decode("en");
+    if (old & 2) out->audioTags |= sb_audio_decode("el");
+    if (!out->audioTags && (old & 4)) out->audioTags = sb_audio_decode("oth");
+  }
+  return out->url[0] && sb_stream_allowed(filter, out);
 }
 void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   if (!s->url[0] || !strncmp(id, "xc:", 3)) return; /* live proxy addresses expire with the process */
   cJSON *all = store_node("streams"); if (!cJSON_IsObject(all)) { all = cJSON_CreateObject(); store_set_node("streams", all); }
   char k[200]; snprintf(k, sizeof k, "%s_%s", id, vid); cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "url", s->url); cJSON_AddStringToObject(o, "name", s->name); cJSON_AddStringToObject(o, "addon", s->addon); cJSON_AddStringToObject(o, "title", s->title);
+  if (s->audioTags) {
+    char codes[SB_AUDIO_LEN];
+    sb_audio_encode(s->audioTags, codes);
+    cJSON_AddStringToObject(o, "audioCodes", codes);
+  }
   cJSON_AddStringToObject(o, "acct", sb_user_id()); /* whose it is */
   { const char *tu = addon_tu(s->addon); if (tu && *tu) cJSON_AddStringToObject(o, "tu", tu); } /* its addon as it is set up now */
   /* what the stream needs again to play the same way: its headers, its group for the next episode, its file's facts */

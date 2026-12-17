@@ -117,9 +117,23 @@ unsigned lib_version(void);             /* bumps on every change: boards rebuild
 /* url: what plays ("p2p://<infoHash>/<fileIdx>?tr=..." for torrents, "ytid:<id>" for YouTube); ext: an externalUrl
    (opened on another device, never played); hdrs / rhdrs: proxyHeaders' request and response headers ("Name: value"
    lines) sent with every request for it; binge: behaviorHints.bingeGroup; size / hash: videoSize / videoHash */
+typedef unsigned long long AudioMask;
+#define SB_AUDIO_MAX 62
+#define SB_AUDIO_LEN ((SB_AUDIO_MAX + 1) * 4)
+int sb_audio_count(void);
+const char *sb_audio_code(int i);
+const char *sb_audio_name(int i);
+AudioMask sb_audio_all(void);
+AudioMask sb_audio_selection(void);
+AudioMask sb_audio_decode(const char *codes);
+void sb_audio_encode(AudioMask mask, char out[SB_AUDIO_LEN]);
 #define SB_URL_MAX 4096 /* some addons' debrid links run past 2 KB (their whole setup sealed in the address) */
 typedef struct { char addon[96], name[256], title[1024], url[SB_URL_MAX], filename[256]; int p2p;
-  char ext[512], hdrs[512], rhdrs[256], binge[96], hash[24]; double size; int notWeb, nsubs; } Stream;
+  char ext[512], hdrs[512], rhdrs[256], binge[96], hash[24]; double size; int notWeb, nsubs; AudioMask audioTags; } Stream;
+/* A zero filter allows all. The active filter is device-local and scoped to movies and series. */
+AudioMask sb_stream_filter(const char *type);
+AudioMask sb_stream_audio(const cJSON *raw, const Stream *s);
+int sb_stream_allowed(AudioMask filter, const Stream *s);
 typedef struct { char name[96]; Stream *items; int n; } StreamGroup;
 typedef void (*StreamPartCb)(StreamGroup *g, int groupIdx, void *ud);
 typedef void (*StreamDoneCb)(int total, void *ud);
@@ -135,7 +149,7 @@ unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPart
 unsigned sb_streams_probe(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud); /* the same for Taste's check: the answer kept 10 minutes for the stream list */
 void sb_stream_info(const Stream *s, char *out, size_t cap);
 /* the last played stream of a title/episode */
-int  sb_resume_stream(const char *id, const char *vid, Stream *out);
+int  sb_resume_stream(const char *type, const char *id, const char *vid, Stream *out);
 void sb_remember_stream(const char *id, const char *vid, const Stream *s);
 
 /* ---- subtitles ---- */

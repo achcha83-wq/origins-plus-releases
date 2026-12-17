@@ -24,6 +24,7 @@
 #include "core/p2p.h"
 #include "core/json.h"
 #include "core/best.h"
+#include "core/stremio.h"
 #include "ui/glass.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -63,6 +64,41 @@ static Tween supK; static int supWant; /* the support row: which code shows (0 t
 typedef struct { const char *v, *lb; } Opt;
 typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark */
 typedef struct { const char *g, *lb, *ic, *ds; const char *prev; Setting *opts; int n; int out, go; } Cat; /* go: the tab is the button (1 the player's customising, 2 Home's), its page a big picture of it playing */
+/* Keep the ordering fixed while ticking. Reopen with the selected languages
+   first so a short list of favourites is immediately visible. */
+static Opt audioOptions[SB_AUDIO_MAX + 1];
+static AudioMask audioBits[SB_AUDIO_MAX + 1], audioPick;
+static int audio_list(const Setting *o) { return !strcmp(o->k, "streamAudio"); }
+static void audio_options(void) {
+  audioPick = sb_audio_selection();
+  audioOptions[0] = (Opt){"all", "All languages"};
+  audioBits[0] = sb_audio_all();
+  int n = 1;
+  for (int selected = 1; selected >= 0; --selected) {
+    for (int i = 0; i < sb_audio_count(); ++i) {
+      AudioMask bit = 1ull << i;
+      if (!!(audioPick & bit) != selected) continue;
+      audioOptions[n] = (Opt){sb_audio_code(i), sb_audio_name(i)};
+      audioBits[n++] = bit;
+    }
+  }
+}
+static const char *audio_summary(char *buf, size_t cap) {
+  AudioMask active = sb_audio_selection();
+  if (active == sb_audio_all()) return T("All languages");
+  const char *first = NULL, *second = NULL;
+  int count = 0;
+  for (int i = 0; i < sb_audio_count(); ++i) if (active & (1ull << i)) {
+    if (!count) first = sb_audio_name(i);
+    else if (count == 1) second = sb_audio_name(i);
+    ++count;
+  }
+  if (count == 1) return T(first);
+  if (count == 2) snprintf(buf,cap,"%s + %s",T(first),T(second));
+  else snprintf(buf,cap,"%d languages",count);
+  return buf;
+}
+
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static const Opt PWO[] = { { "false", "Off" }, { "50", "50%" }, { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } }; /* (previews before playing: how much of the film first) */
 static const Opt UIVOL[] = { { "5", "5%" }, { "10", "10%" }, { "15", "15%" }, { "20", "20%" }, { "25", "25%" }, { "30", "30%" }, { "35", "35%" }, { "40", "40%" } }; /* (interface sounds: fine steps, never loud) */
@@ -104,7 +140,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting iptv[2], lookAcc, lookB[4], playBase[17], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting iptv[2], lookAcc, lookB[4], playBase[17], streamSettings[2], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -250,7 +286,10 @@ static void ts_row(void) { const char *v = store_get("torrentServer", ""); set_a
 static void ts_closed(void *ud) { (void)ud; play_layout(); S.dirty = 1; }
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
-  playS[n++] = playBase[4]; if (best_on() && !home_rows_only()) playS[n++] = playBase[15]; /* (Play from Home: under the best stream, while it is on) */ playS[n++] = playBase[1]; /* (picture size, the next episode card and skip intro: in the Player studio, its row above) */ { const TvCaps *tc = best_caps(); if (tc && tc->dv) playS[n++] = playBase[7]; }
+  playS[n++] = playBase[4]; if (best_on() && !home_rows_only()) playS[n++] = playBase[15]; /* (Play from Home: under the best stream, while it is on) */
+  playS[n++] = streamSettings[0];
+  if (strcmp(store_get("streamAudio", "all"), "all")) playS[n++] = streamSettings[1];
+  playS[n++] = playBase[1]; /* (picture size, the next episode card and skip intro: in the Player studio, its row above) */ { const TvCaps *tc = best_caps(); if (tc && tc->dv) playS[n++] = playBase[7]; }
   playS[n++] = playBase[13]; /* torrents: how they connect, where they download, then their USB cache, last */
   ts_row(); playS[n++] = playBase[14];
   iUsb = n; playS[n++] = playBase[5]; /* the USB cache, last */
@@ -286,6 +325,12 @@ static void build(void) {
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[3], "bgTrailer", "Trailers on Home", "A title's trailer plays once you rest on it a moment", OO, 2, look_def("bgTrailer"));
   set_s(&lookB[3], "trailerPlace", "Where", "Behind Home fills the screen; In the poster grows the poster you rest on", TRP, 2, look_def("trailerPlace")); lookB[3].sub = 1;
+  audio_options();
+  set_s(&streamSettings[0], "streamAudio", "Stream languages",
+        "Filter movie and series audio on this device.", audioOptions, sb_audio_count() + 1, "all");
+  set_s(&streamSettings[1], "streamStrict", "Hide unlabelled streams",
+        "Only show streams that list a selected audio language.", OO, 2, "false");
+  streamSettings[1].sub = 1;
   set_s(&playBase[4], "autoBest", "Play the best stream automatically", "", OO, 2, "false");
   set_s(&playBase[15], "playFromHome", "Play from Home", "OK on a poster starts it at once; hold OK for its page", OO, 2, "false"); playBase[15].sub = 1;
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies", "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
@@ -346,6 +391,7 @@ static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) r
 static int is_switch(const Setting *o) { return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
 static int font_wt(const Setting *o, const char *v, int w) { if (!strcmp(o->k, "subsFont")) return text_sub_weight(w, atoi(v), 0); if (!strcmp(o->k, "subsFontAr")) return text_sub_weight(w, 0, atoi(v)); return w; } /* a font's own name drawn in it */
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
+  if (audio_list(o)) return audio_summary(buf,cap);
   if (o->off) return T("No drive");
   const char *cur = cur_val(o);
   if (!strcmp(o->k, "uiLang")) { if (!strcmp(cur, "auto")) { snprintf(buf, cap, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); return buf; } return i18n_lang_name(cur); }
@@ -395,8 +441,8 @@ int settings_apply_pref(const char *k, const char *v) {
   store_set(k, v); S.dirty = 1;
   if (!strcmp(k, "bingeWatch")) store_set("enableNextVideo", v);
   if (!strcmp(k, "p2pTcpOnly")) p2p_connections_changed();
-  if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreviews") || !strcmp(k, "uiSound")) play_layout();
-  if (!strcmp(k, "playFromHome")) board_invalidate();
+  if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreviews") || !strcmp(k, "uiSound") || !strcmp(k, "streamAudio")) play_layout();
+  if (!strcmp(k, "playFromHome") || !strcmp(k, "streamAudio") || !strcmp(k, "streamStrict")) board_invalidate();
   if (!strcmp(k, "accent")) accent_apply();
   return 1;
 }
@@ -419,8 +465,8 @@ static void set_val(Setting *o, const char *v, int dir) {
       int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = i; S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return; } /* the same place, in the new language */
   store_set(o->k, v); S.dirty = 1;
   if (!strcmp(o->k, "defaultAudioTrack")) store_set("enableDefaultAudioTrack", strcmp(v, "orig") ? "true" : "false"); /* (a language: picked by itself; Original: the film's own. Kept for the phone's remote and older builds) */
-  if (!strcmp(o->k, "playFromHome")) board_invalidate(); /* (Home's buttons come and go with it) */
-  if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "seekPreviews") || !strcmp(o->k, "uiSound")) play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "playFromHome") || !strcmp(o->k, "streamAudio") || !strcmp(o->k, "streamStrict")) board_invalidate(); /* (Home's buttons come and go with it) */
+  if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "seekPreviews") || !strcmp(o->k, "uiSound") || !strcmp(o->k, "streamAudio")) play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "traktRows") || !strcmp(o->k, "traktMarks") || !strcmp(o->k, "traktCw")) board_invalidate(); /* Trakt's rows come and go on Home */
   if (!strncmp(o->k, "adOn_", 5)) { extern void board_addons_changed(void); board_addons_changed(); int ac = cat_of(addonS); if (ac >= 0) cats[ac].n = addon_opts(); return; } /* an addon on/off here: rows, metadata and streams follow */
   if (!strcmp(o->k, "bingeWatch")) store_set("enableNextVideo", v);
@@ -531,11 +577,26 @@ static void hl_draw(const Hl *p, float x, float w, float oy) {
 }
 
 /* ---- the drill-in choice list ---- */
+static void audio_toggle(void) {
+  if (!S.pick) audioPick = audioPick == sb_audio_all() ? 0 : sb_audio_all();
+  else audioPick ^= audioBits[S.pick];
+}
 static void open_pick(void) {
   const Setting *o = &cats[S.cat].opts[S.idx]; const char *cur = cur_val(o); S.pick = 0; for (int j = 0; j < o->nopts; j++) if (!strcmp(o->opts[j].v, cur)) S.pick = j;
+  if (audio_list(o)) { audio_options(); S.pick = 0; }
   S.zone = 2; tween_to(&S.pkA, 1, 0.22f, EASE_CSS_EASE); tween_to(&S.pkX, 1, 0.26f, EASE_SNAP); tween_set(&S.pickY, 0); S.pickAt = app_now(); memset(&S.hp, 0, sizeof S.hp);
 }
-static void close_pick(void) { S.zone = 1; S.pick = -1; tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE); tween_to(&S.pkX, 0, 0.26f, EASE_SNAP); }
+static void close_pick(void) {
+  Setting *o = &cats[S.cat].opts[S.idx];
+  if (S.zone == 2 && audio_list(o)) {
+    if (!audioPick) toast(T("No language selected. Previous choices kept."), 3200, NULL);
+    else if (audioPick != sb_audio_selection()) {
+      char codes[SB_AUDIO_LEN];
+      sb_audio_encode(audioPick,codes);
+      set_val(o,codes,0);
+    }
+  }
+  S.zone = 1; S.pick = -1; tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE); tween_to(&S.pkX, 0, 0.26f, EASE_SNAP); }
 /* a tab that is the button: Player Studio opens over Settings; Home Studio on Home itself (Back: here again) */
 static void go_open(int go) { if (go == 1) pstudio_open(PSTUDIO_SUBS); else { resumeAt.on = 1; resumeAt.cat = S.cat; resumeAt.idx = 0; homeedit_open_home(); } }
 static void go_hit(int i, int b) { (void)i; (void)b; int w = topNav.active; topNav.active = 0; if (S.cat != S.shown) { S.cat = S.shown; } if (w || S.zone != 0) S.zone = 0; } /* (the picture: its tab focused, a click opens it) */
@@ -546,6 +607,14 @@ static void go_preview(const Cat *c, float x, float y, float w, float h) {
 static int key(int k) {
   if (k == K_OK) hl_press(S.zone == 0 ? &S.hc : S.zone == 2 ? &S.hp : &S.ho);
   if (S.zone == 2) { Setting *o = &cats[S.cat].opts[S.idx];
+    if (audio_list(o)) {
+      if (k == K_OK) { audio_toggle(); return 1; }
+      if (k == K_LEFT || k == K_RIGHT || k == K_CH_UP || k == K_CH_DOWN) {
+        int next = S.pick + (k == K_LEFT || k == K_CH_UP ? -8 : 8);
+        S.pick = next < 0 ? 0 : next >= o->nopts ? o->nopts - 1 : next;
+        return 1;
+      }
+    }
     if (k == K_UP) { if (S.pick > 0) S.pick--; else nudge_start(&S.nudge, k); }
     else if (k == K_DOWN) { if (S.pick < o->nopts - 1) S.pick++; else nudge_start(&S.nudge, k); }
     else if (k == K_RIGHT) nudge_start(&S.nudge, k);
@@ -589,7 +658,7 @@ static int key(int k) {
   else if ((k == K_LEFT || k == K_RIGHT) && op && op->info) { if (k == K_LEFT) S.zone = 0; else nudge_start(&S.nudge, k); }
   else if (k == K_RIGHT && op && op->action) nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action && op->nopts > 0) { /* flick through the values: applied at once */
-    if (!strcmp(op->k, "uiLang")) { open_pick(); return 1; } /* a new language restarts the app: choose it in the list */
+    if (audio_list(op) || !strcmp(op->k, "uiLang")) { open_pick(); return 1; } /* a new language restarts the app: choose it in the list */
     if (is_switch(op)) { set_val(op, k == K_RIGHT ? "true" : "false", 0); return 1; }
     const char *cur = cur_val(op); int ci = 0; for (int i = 0; i < op->nopts; i++) if (!strcmp(op->opts[i].v, cur)) ci = i;
     ci = (ci + (k == K_RIGHT ? 1 : -1) + op->nopts) % op->nopts; set_val(op, op->opts[ci].v, app_mirror_key(k) == K_RIGHT ? 1 : -1); return 1; }
@@ -1084,7 +1153,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
       if (room > 120) line(hn, hx, y + h / 2 - 17, 34, 22, 500, col_mix(WHITE_A(150), col_alpha(ACC_FG, 0.8f), fk), 0, room, rtl ? ALIGN_LEFT : ALIGN_RIGHT); } }
   else if (!o->action && !o->info) { /* the value, and under it where it stands among its choices: a dot each, the chosen one long (a short track for a long list); one changed with Left / Right slides in from that side and the long dot glides to it */
     const char *vt = rc->vt; int n = o->nopts, ci = -1; for (int j = 0; j < n && ci < 0; j++) if (o->opts && o->opts[j].v && !strcmp(o->opts[j].v, cur_val(o))) ci = j;
-    int dots = !o->off && n >= 2 && ci >= 0; float vy = y + h / 2 - 17 - (dots ? 8 : 0), ve = since(r->vAt), vw = rc->vw;
+    int dots = !audio_list(o) && !o->off && n >= 2 && ci >= 0; float vy = y + h / 2 - 17 - (dots ? 8 : 0), ve = since(r->vAt), vw = rc->vw;
     uint32_t vc = o->off ? col_mix(WHITE_A(87), WHITE_A(200), fk) : col_mix(ACC3, ACC_FG, fk);
     float vx = R; float va = 1, vd = 0;
     if (r->vDir && ve < 0.18f) { float e = ease_apply(EASE_SNAP, ve / 0.18f); va = e; vd = 16 * r->vDir * (1 - e) * (rtl ? -1 : 1); } else if (!r->vDir && ve < 0.2f) va = ease_apply(EASE_CSS_EASE, ve / 0.2f);
@@ -1161,17 +1230,33 @@ static void draw(void) {
     gfx_opacity_push(a * fa); gfx_offset_push(dx, 0);
     gfx_rrect(px, WY, PNW, pkh, 24, RGBA(21, 19, 28, 196));
     line(o->raw ? o->lb : T(o->lb), rtl ? clx + CLW - 24 : clx + 24, CLY, HEADH, 38, 700, WHITE_A(255), -0.5f, CLW - 48, al);
+    int multi = audio_list(o);
+    if (multi) {
+      char count[64];
+      if (audioPick) snprintf(count,sizeof count,"%d of %d selected",__builtin_popcountll(audioPick),sb_audio_count());
+      else snprintf(count,sizeof count,"%s",T("Choose at least one"));
+      line(count, rtl ? clx+24 : clx+CLW-24, CLY, HEADH, 24, 600, audioPick ? ACC3 : WHITE_A(220), 0, CLW/2, rtl ? ALIGN_LEFT : ALIGN_RIGHT);
+    }
     gfx_clip_push(clx, PKY, CLW, PKH); gfx_offset_push(0, PKY + S.pickY.v);
     hl_draw(&S.hp, clx, CLW, 0);
     const char *cur = cur_val(o); float pt = since(S.pickAt);
     for (int j = 0; j < o->nopts; j++) { float y = j * 72.0f; if (y + 68 < -S.pickY.v - 10 || y > -S.pickY.v + PKH + 10) continue;
       float d = pt - stag(j + 2), e = d < 0.26f ? ease_apply(EASE_SNAP, d / 0.26f) : 1; if (e <= 0.001f) continue; /* each opening: they come in from the right, one after another */
-      int f = j == S.pick, on = !strcmp(o->opts[j].v, cur); float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0, ex = 18 * (1 - e) * (rtl ? -1 : 1);
+      int f = j == S.pick;
+      int on = multi ? (audioPick & audioBits[j]) == audioBits[j] : !strcmp(o->opts[j].v, cur); float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0, ex = 18 * (1 - e) * (rtl ? -1 : 1);
       if (S.zone == 2) hit_add(clx, y, CLW, 68, pick_focus, NULL, j, 0);
       gfx_opacity_push(e);
       const char *lb = !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb); char lbb[128]; if (!strcmp(o->k, "subsFontAr")) { snprintf(lbb, sizeof lbb, "%s  \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7", lb); lb = lbb; } /* (an Arabic font: its sample beside its name) */
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 28, font_wt(o, o->opts[j].v, on ? 600 : 400), f ? ACC_FG : on ? WHITE_A(255) : WHITE_A(209), 0, CLW - 48 - 40, al);
-      if (on) icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28, f ? ACC_FG : ACC3);
+      if (multi) {
+        float cx = (rtl ? clx + 26 : clx + CLW - 58) + nx + ex;
+        float cy = y + 18 + ny;
+        uint32_t mark = f ? ACC_FG : ACC3;
+        if (on) {
+          gfx_rrect(cx,cy,32,32,8,mark);
+          icon_draw("check",cx+2,cy+2,28,f ? ACC : RGBA(20,17,31,255));
+        } else gfx_ring(cx,cy,32,32,8,2.5f,f ? ACC_FG : WHITE_A(125));
+      } else if (on) icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28, f ? ACC_FG : ACC3);
       gfx_opacity_pop(); }
     gfx_offset_pop();
     edge_fades(clx, PKY, CLW, PKH, S.pickY.v < -0.5f, o->nopts * 72.0f - ROWGAP + 28 + S.pickY.v > PKH + 2);
@@ -1182,6 +1267,11 @@ static void draw(void) {
     else if (S.zone == 1 && best_speed_busy()) { ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Stop the test"); }
     else if (S.zone == 1 && S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (a profile's card: OK opens its page) */
     else if (S.zone == 1 && S.idx < cats[S.cat].n && (!strcmp(cats[S.cat].opts[S.idx].k, "__homeEdit") || !strcmp(cats[S.cat].opts[S.idx].k, "__lookList"))) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (Edit Home: OK opens it; the yellow key is told on the row itself) */
+    else if (S.zone == 2 && audio_list(&cats[S.cat].opts[S.idx])) {
+      ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = !S.pick ? (audioPick == sb_audio_all() ? T("Clear all") : T("Select all")) : T("Toggle");
+      ks[n].k = K_LEFT; ks[n].k2 = K_RIGHT; ks[n++].l = T("Page");
+      ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = audioPick ? T("Save and close") : T("Cancel");
+    }
     else if (S.zone == 1) { ks[n].k = K_LEFT; ks[n].k2 = K_RIGHT; ks[n++].l = T("Change"); ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("All choices"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); }
     else { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Confirm"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Cancel"); }
     float kt = since(S.keysAt), ka = kt < 0.2f ? ease_apply(EASE_CSS_EASE, kt / 0.2f) : 1;

@@ -90,7 +90,7 @@ static void home_play_tick(void) {
   if (whos_is_open()) { pend.at = now; return; } /* (Who's watching first: the card plays as the person chosen, a locked one after its code; the wait is not counted) */
   pend.on = 0; if (app_overlay && app_overlay->key) app_overlay->key(K_BACK); app_overlay = NULL;
   Stream st;
-  if (sb_resume_stream(pend.id, pend.vid, &st)) { fprintf(stderr, "[home] the card: the stream it was playing\n"); app_play(&st, pend.type, pend.id, pend.vid, 0); return; }
+  if (sb_resume_stream(pend.type, pend.id, pend.vid, &st)) { fprintf(stderr, "[home] the card: the stream it was playing\n"); app_play(&st, pend.type, pend.id, pend.vid, 0); return; }
   if (best_on()) { fprintf(stderr, "[home] the card: the best stream\n"); player_choose_best(pend.type, pend.id, pend.vid); return; }
   char u[300]; snprintf(u, sizeof u, "stremio:///detail/%s/%s/%s", pend.type, pend.id, pend.vid); fprintf(stderr, "[home] the card: its streams (best stream off)\n"); app_open_external(u, NULL);
 }

@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.17
+## Download 1.2.18
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.17/tv.stremioorigin.iptv_1.2.17_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.17/Origins-Plus-1.2.17-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.17/Origins-Plus-1.2.17-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.17/Origins-Plus-1.2.17-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/tv.stremioorigin.iptv_1.2.18_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.17/Origins-Plus-1.2.17-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.18/Origins-Plus-1.2.18-SHA256.txt)
 
 ## First launch
 
@@ -28,6 +28,15 @@ The app stores IPTV credentials in a separate local file on your device. Use **R
 Paired LG webOS, Android TV, Fire TV and Mac installations can sync profiles, supported preferences and secondary movie and series libraries through the same Stremio account. The app merges the profile list before applying preferences.
 
 Pairing requires a matching private `profile-sync.key` on each device. Signing in alone cannot restore these profiles on a new installation. Keep the key private and save a secure backup. The installation packages contain no pairing key. Each device keeps its own active profile, player settings, IPTV login and channel filter. Android mobile does not use this pairing method.
+
+## Stream languages
+
+On LG, Android TV, Fire TV and the local Mac build, open **Settings → Playback → Stream languages** to choose from 62 audio languages for movies and series. A fresh installation starts with all languages enabled.
+
+- Press OK or click to tick individual languages. Use **All languages** to clear or select the whole list, Left or Right to page through it, and Back to save. Closing an empty list keeps your previous choices.
+- Selected languages appear first when you reopen the list. Each device keeps its own choices for all profiles.
+- A multilingual stream qualifies when it lists any selected audio language. Enable **Hide unlabelled streams** to exclude streams with no recognised audio label. Results depend on add-on metadata.
+- The filter applies to manual selection, automatic playback, next episodes and resume. Live TV and subtitle settings are unchanged.
 
 ## Tonight on TV
 

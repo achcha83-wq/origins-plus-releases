@@ -165,7 +165,7 @@ static float hold_w(void) { static float w; static unsigned lg; if (!w || lg != 
 static void play_best(void) {
   char vid[SB_VID]; cJSON *lb = lib_get(ID()); const cJSON *st = js_obj(lb, "state");
   if (!play_target(vid, sizeof vid)) return;
-  Stream r; if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) && sb_resume_stream(ID(), vid, &r)) { app_play(&r, D.p.it.type, ID(), vid, 0); return; }
+  Stream r; if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) && sb_resume_stream(D.p.it.type, ID(), vid, &r)) { app_play(&r, D.p.it.type, ID(), vid, 0); return; }
   play_best_vid(vid);
 }
 

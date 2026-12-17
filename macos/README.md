@@ -16,6 +16,12 @@ Use the mouse or arrow keys and Return. Esc or a right click takes you back. The
 
 The account and settings live under `~/Library/Application Support/Origins+`. Provider credentials stay in the separate owner-only `xtream.json` in that directory. They are stored in plain text. Keep this directory private.
 
+## Movie and series stream languages
+
+Open **Settings → Playback → Stream languages**. A new installation includes all 62 languages. Click a row or press Return to tick or untick it. Toggle **All languages** to clear the list or select everything, and use Left and Right to page through it. Press Esc or click outside to save. Leaving the list empty keeps the previous selection.
+
+Choices apply to all profiles on this Mac. English covers both UK and US audio. A multilingual stream qualifies when any of its advertised audio languages matches. With a restricted selection, streams without a language label stay visible unless **Hide unlabelled streams** is enabled. The filter covers stream lists, automatic playback, next episodes and resume. Live TV and subtitle preferences are separate.
+
 ## Private profile sync
 
 Paired Origins+ installations exchange encrypted profile records through the signed-in Stremio account. The app checks for updates at launch, on resume and during idle use. The sync action in Settings also requests a refresh. The profile list, supported per-profile preferences and secondary movie and series library changes use this channel. Each device keeps its own active profile, player configuration, Xtream login and channel filter.

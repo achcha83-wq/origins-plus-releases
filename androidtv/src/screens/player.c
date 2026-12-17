@@ -2445,7 +2445,11 @@ static unsigned bestTok, bestSess; static double bestPos = -1; /* a phone's play
 static void on_best_status(const char *t, void *ud) { if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess) set_status(t); }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess) return; bestTok = 0;
-  if (!s) { fail(T("No stream suits this TV. Pick one from the list")); return; }
+  if (!s) {
+    fail(sb_stream_filter(P.type) ? T("No suitable stream. Check stream languages in Playback.")
+                                 : T("No stream suits this TV. Pick one from the list"));
+    return;
+  }
   fprintf(stderr, "[best] %s\n", r ? r->sum : ""); if (r) set_status(r->sum);
   Stream c = *s; double at = bestPos; bestPos = -1; snprintf(autoUrl, sizeof autoUrl, "%s", c.url); /* (its own pick: a format refusal moves on by itself) */ play_stream(&c, P.vid, at > 0 ? at : at == 0 ? -1 : 0); /* (a phone's: its moment, or from the start) */
 }
