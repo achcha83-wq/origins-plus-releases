@@ -247,8 +247,10 @@ static void apply_discovery(int option, int mood) {
         return;
       }
     cJSON *saved = cJSON_CreateObject();
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+      strcpy(ex.viewers[i], people[i]);
       cJSON_AddBoolToObject(saved, people[i], 1);
+    }
     store_set_node("watchGroup", saved);
     ex.busy = 0;
     for (int i = 0; i < n; i++)
@@ -297,6 +299,15 @@ static void reason_ready(cJSON *meta, void *ud) {
     dc_normalize(&ex.model);
   }
   dc_reasons(&ex.model, it, &f, limits[view.time].minutes, ex.why);
+  if (ex.model.group) {
+    for (int i = 0; i < ex.model.viewers; i++) {
+      for (int count = 3; count > 0; --count) {
+        dc_viewer_reason(&ex.model.audience[i], &f, count, ex.reasons[i]);
+        if (text_width(ex.reasons[i], 26, 500, 0) <= 1850)
+          break;
+      }
+    }
+  }
 }
 static void explain(int menu, int unused) {
   (void)unused;
@@ -462,6 +473,21 @@ static void ask_focus(int a, int b) {
   ex.row = 0;
   tonight_keyboard(1);
 }
+static void draw_viewers(float x, float y, float width) {
+  for (int i = 0; i < ex.model.viewers; i++) {
+    const Profile *p = profiles_get(ex.viewers[i]);
+    if (!p || p->del || (p->pin[0] && strcmp(p->id, view.profile)))
+      continue;
+    float py = y + 172 + 128 * i;
+    if (i)
+      gfx_rect(x + 48, py - 7, width - 96, 1, WHITE_A(31));
+    face_draw(p->seed, p->pal, x + 85, py + 53, 74, NULL, 1);
+    text_draw(*p->name ? p->name : "Current profile", x + 148, py + 2, 28, 700, ACC3, 0, width - 196,
+              ALIGN_LEFT);
+    text_draw_wrapped(ex.reasons[i], x + 148, py + 41, width - 196, 2, 26, 500, WHITE_A(247), 0, ALIGN_LEFT,
+                      34);
+  }
+}
 static void draw_panel(void) {
   if (!ex.panel)
     return;
@@ -493,8 +519,14 @@ static void draw_panel(void) {
                               : "";
   float step = root ? 102 : 76;
   float header = root || ex.panel == MOOD ? 110 : ask ? 278 : ex.panel == WHY ? 450 : 176;
-  float h = header + rows() * step + 65, w = ask && ex.qr[0] ? 1392 : 1092, x = (SB_W - w) / 2,
-        y = (SB_H - h) / 2;
+  int together = ex.panel == WHY && ex.model.group;
+  if (together)
+    header = 178 + 128 * ex.model.viewers;
+  float h = header + rows() * step + 65,
+        w = together          ? 1296
+            : ask && ex.qr[0] ? 1392
+                              : 1092,
+        x = (SB_W - w) / 2, y = (SB_H - h) / 2;
   float col = ask && ex.qr[0] ? w - 402 : w - 64;
   uint32_t white = WHITE_A(255), ink = RGB(23, 21, 39);
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A(166));
@@ -503,6 +535,23 @@ static void draw_panel(void) {
   gfx_ring(x, y, w, h, 32, 2, WHITE_A(45));
   hit_shield(x, y, w, h);
   text_draw(title, x + 48, y + 30, 40, 750, white, 0, w - 112, ALIGN_LEFT);
+  if (together) {
+    const DcFacts *f = it ? &ex.facts[it - ex.results.items] : NULL;
+    char info[128] = "";
+    if (f && f->stars > 0)
+      snprintf(info, sizeof info, "IMDb %.1f", f->stars);
+    if (it) {
+      int mins = timing(it)->minutes;
+      if (!mins && f)
+        mins = f->minutes;
+      if (mins) {
+        size_t len = strlen(info);
+        snprintf(info + len, sizeof info - len, "%s%d min%s", len ? "    ·    " : "", mins,
+                 !strcmp(it->type, "series") ? " per episode" : "");
+      }
+    }
+    text_draw(info, x + w - 48, y + 44, 24, 550, WHITE_A(194), 0, 550, ALIGN_RIGHT);
+  }
   if (*note)
     text_draw_wrapped(note, x + 48, y + 94, col - 32, 2, 26, 550, ACC3, 0, ALIGN_LEFT, 33);
   if (ask) {
@@ -516,6 +565,8 @@ static void draw_panel(void) {
       text_draw_wrapped("Use your keyboard microphone. Review your words here before searching.", x + w - 330,
                         y + 457, 280, 6, 23, 500, WHITE_A(202), 0, ALIGN_LEFT, 31);
     }
+  } else if (together) {
+    draw_viewers(x, y, w);
   } else if (ex.panel == WHY) {
     if (!ex.why[0][0])
       text_draw("Checking title details…", x + 48, y + 223, 27, 550, white, 0, w - 120, ALIGN_LEFT);

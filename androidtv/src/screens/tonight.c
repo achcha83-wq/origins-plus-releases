@@ -51,6 +51,7 @@ static Screen page;
 #include "core/net.h"
 #include "core/httpd.h"
 #include "ui/qr.h"
+#include "ui/face.h"
 #include <strings.h>
 enum { CLOSED, EXPLORE, ASK, GROUP, MOOD, WHY, GEMS };
 static struct {
@@ -58,7 +59,8 @@ static struct {
   unsigned ticket, profileHash;
   char heading[256], query[512], qr[256], error[160], why[3][220];
   double qrExpires;
-  char people[PROF_MAX][12];
+  char people[PROF_MAX][12]; /* picker draft */
+  char viewers[PROF_MAX][12], reasons[PROF_MAX][DC_REASON]; /* confirmed group */
   int count, checked[PROF_MAX];
   Discovery model;
   Shelf results;

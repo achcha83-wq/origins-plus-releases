@@ -5,7 +5,7 @@
 #include "core/homeslots.h"
 
 /* Inputs live only for the current visit to Tonight. */
-enum { DC_MOODS = 8, DC_GENRES = 20, DC_DIM = 1024, DC_SEEDS = 3 };
+enum { DC_MOODS = 8, DC_GENRES = 20, DC_DIM = 1024, DC_SEEDS = 3, DC_REASON = 640 };
 typedef struct {
   unsigned genres;
   float stars, popularity;
@@ -41,6 +41,7 @@ void dc_enrich(DcViewer *v, const char *id, const cJSON *meta);
 void dc_normalize(Discovery *d);
 void dc_clear(Discovery *d);
 float dc_score(const Discovery *d, const DcFacts *f, const Item *it);
+void dc_viewer_reason(const DcViewer *viewer, const DcFacts *facts, int limit, char out[DC_REASON]);
 void dc_reasons(const Discovery *d, const Item *it, const DcFacts *f, int mins, char lines[3][220]);
 int dc_period(int hour, int weekday);
 void dc_home(HomeSlot *slots, int n, const CatalogDef *defs, int period);

@@ -338,17 +338,46 @@ static void learn_genres(DcViewer *v, unsigned mask, float w) {
     if (mask & BIT(i))
       v->genres[i] += w;
 }
+/* Evidence is copied into the temporary viewer model. In particular we
+   never keep pointers into a secondary profile after its file is freed. */
+static void remember_evidence(cJSON *entry, const char *name, unsigned genresMask) {
+  if (!entry)
+    return;
+  if (genresMask) {
+    cJSON *g = cJSON_GetObjectItemCaseSensitive(entry, "genres");
+    if (g)
+      cJSON_SetNumberValue(g, ((unsigned)g->valueint | genresMask));
+    else
+      cJSON_AddNumberToObject(entry, "genres", genresMask);
+  }
+  if (!name || !*name || js_str(entry, "name", NULL))
+    return;
+  char clean[136];
+  size_t len = strlen(name);
+  if (len >= sizeof clean) {
+    len = sizeof clean - 4;
+    while (len && (name[len] & 0xc0) == 0x80)
+      --len;
+    memcpy(clean + len, "…", 4);
+  } else
+    clean[len] = 0;
+  for (size_t i = 0; i < len; i++)
+    clean[i] = (unsigned char)name[i] < 32 ? ' ' : name[i];
+  cJSON_AddStringToObject(entry, "name", clean);
+}
 /* Ratings can exist without a library entry. Weight a Love twice as
    strongly as a Like, and average only after normalizing each viewer. */
 void dc_enrich(DcViewer *v, const char *id, const cJSON *meta) {
   if (!meta)
     return;
-  int mark = js_num(v->liked, id, 0);
+  cJSON *entry = cJSON_GetObjectItemCaseSensitive(v->liked, id);
+  int mark = js_num(entry, "m", 0);
   if (mark != TASTE_LOVE && mark != TASTE_LIKE)
     return;
   float w = mark == TASTE_LOVE ? 2 : 1;
   DcFacts f;
   dc_facts(&f, meta);
+  remember_evidence(entry, js_str(meta, "name", ""), f.genres);
   if (f.genres || *js_str(meta, "description", "") || *js_str(meta, "name", ""))
     ++v->signals;
   learn_genres(v, f.genres, w);
@@ -372,7 +401,10 @@ void dc_learn(Discovery *d, const cJSON *profile) {
     }
     if (m != TASTE_LIKE && m != TASTE_LOVE)
       continue;
-    cJSON_AddNumberToObject(v->liked, e->string, m);
+    cJSON *entry = cJSON_AddObjectToObject(v->liked, e->string);
+    if (!entry)
+      continue;
+    cJSON_AddNumberToObject(entry, "m", m);
     const char *ty = js_str(e, "ty", "movie");
     int series = !strcmp(ty, "series");
     float weight = m == TASTE_LOVE ? 2 : 1;
@@ -381,11 +413,17 @@ void dc_learn(Discovery *d, const cJSON *profile) {
     else
       v->films += weight;
     const cJSON *meta = sb_meta_cached(ty, e->string);
+    const cJSON *saved = cJSON_GetObjectItemCaseSensitive(lib, e->string);
     if (!meta)
-      meta = cJSON_GetObjectItemCaseSensitive(lib, e->string);
+      meta = saved;
     dc_enrich(v, e->string, meta);
+    if (d->group && saved && saved != meta) {
+      DcFacts f;
+      dc_facts(&f, saved);
+      remember_evidence(entry, js_str(saved, "name", ""), f.genres);
+    }
     if (d->group && dc_title_id(e->string) && strlen(e->string) < sizeof v->seeds[0].id &&
-        !js_arr(meta, "genres") && !js_arr(meta, "_genresEn")) {
+        !js_num(entry, "genres", 0)) {
       /* Keep only the latest few misses per person. */
       if (v->nseeds == DC_SEEDS) {
         memmove(v->seeds, v->seeds + 1, (DC_SEEDS - 1) * sizeof v->seeds[0]);
@@ -397,9 +435,13 @@ void dc_learn(Discovery *d, const cJSON *profile) {
   }
   cJSON_ArrayForEach(e, js_obj(profile, "tasteStarts")) {
     const cJSON *g = cJSON_GetArrayItem(e, 12), *id = cJSON_GetArrayItem(e, 0);
-    int m = cJSON_IsString(id) ? js_num(v->liked, id->valuestring, 0) : 0;
-    if (cJSON_IsNumber(g) && m)
-      learn_genres(v, genre_bit(tg_genre_name(g->valueint)), m == TASTE_LOVE ? 2 : 1);
+    cJSON *entry = cJSON_IsString(id) ? cJSON_GetObjectItemCaseSensitive(v->liked, id->valuestring) : NULL;
+    int m = js_num(entry, "m", 0);
+    if (cJSON_IsNumber(g) && m) {
+      unsigned bit = genre_bit(tg_genre_name(g->valueint));
+      learn_genres(v, bit, m == TASTE_LOVE ? 2 : 1);
+      remember_evidence(entry, NULL, bit);
+    }
   }
   cJSON_ArrayForEach(e, lib) {
     const char *id = js_str(e, "_id", e->string), *ty = js_str(e, "type", "");
@@ -510,6 +552,98 @@ float dc_score(const Discovery *d, const DcFacts *f, const Item *it) {
   if (rated)
     fit += .5f * (least + total / rated);
   return fit + f->stars * .065f + (d->gems ? (.35f - f->popularity) : 0);
+}
+/* Use exact genre overlap for named examples. A positive ranking based on
+   synopsis similarity alone is not enough to claim a personal connection.
+   The caller can reduce the number of examples to fit a TV row. */
+void dc_viewer_reason(const DcViewer *viewer, const DcFacts *facts, int limit, char out[DC_REASON]) {
+  static const char *const themes[DC_GENRES] = {
+      "comedy",  "crime",  "mystery", "drama",   "suspense", "family themes", "adventure",
+      "sci-fi",  "horror", "action",  "romance", "fantasy",  "animation",     "documentary",
+      "history", "war",    "music",   "western", "sports",   "biography"};
+  static const char *const suggestions[DC_GENRES] = {"Here’s another comedy for your queue.",
+                                                     "Try this for another crime story.",
+                                                     "Here’s another mystery to unravel.",
+                                                     "This is another drama to try.",
+                                                     "Here’s another thriller to keep you guessing.",
+                                                     "This is another family pick.",
+                                                     "Try this for your next adventure.",
+                                                     "Here’s another sci-fi world to explore.",
+                                                     "Try this for another dose of horror.",
+                                                     "This one’s for your next action night.",
+                                                     "Here’s another love story to follow.",
+                                                     "Step into another fantasy world.",
+                                                     "Try this for another animated story.",
+                                                     "Here’s another documentary to explore.",
+                                                     "This one also takes you into the past.",
+                                                     "This is another story about war.",
+                                                     "Music takes centre stage here too.",
+                                                     "Here’s another western to try.",
+                                                     "Sport is at the heart of this one too.",
+                                                     "This is another real life story."};
+  const cJSON *entry;
+  const cJSON *best[3] = {0};
+  int scores[3] = {0}, n = 0;
+  unsigned common = facts->genres & (BIT(DC_GENRES) - 1);
+  /* Keep up to three distinct favourites. Every title mentioned must share
+     the same connection with this pick, not just one of its unrelated tags. */
+  while (n < 3 && n < limit && common) {
+    cJSON_ArrayForEach(entry, viewer->liked) {
+      const char *name = js_str(entry, "name", "");
+      unsigned overlap = common & (unsigned)js_num(entry, "genres", 0);
+      if (!name[0] || !overlap)
+        continue;
+      int duplicate = 0;
+      for (int i = 0; i < n; i++)
+        if (!strcasecmp(name, js_str(best[i], "name", "")))
+          duplicate = 1;
+      if (duplicate)
+        continue;
+      int score = 2 * __builtin_popcount(overlap) + (js_num(entry, "m", 0) == TASTE_LOVE);
+      if (score >= scores[n]) {
+        scores[n] = score;
+        best[n] = entry;
+      }
+    }
+    if (!best[n])
+      break;
+    common &= (unsigned)js_num(best[n++], "genres", 0);
+  }
+  if (!n) {
+    const char *fallback = !cJSON_GetArraySize(viewer->liked)
+                               ? "Like or Love a few titles to get a personal explanation."
+                               : "I couldn’t match this pick to a title you liked or loved.";
+    snprintf(out, DC_REASON, "%s", fallback);
+    return;
+  }
+  /* Keep marks accurate when the three examples mix Likes and Loves. */
+  char examples[512] = "";
+  for (int mark = TASTE_LOVE; mark >= TASTE_LIKE; --mark) {
+    int count = 0;
+    for (int i = 0; i < n; i++)
+      if (js_num(best[i], "m", 0) == mark)
+        ++count;
+    if (!count)
+      continue;
+    size_t offset = strlen(examples);
+    snprintf(examples + offset, sizeof examples - offset, "%s%s ",
+             offset ? (n == 3 ? ". You also " : " and ") : "You ", mark == TASTE_LOVE ? "loved" : "liked");
+    int seen = 0;
+    for (int i = 0; i < n; i++) {
+      if (js_num(best[i], "m", 0) != mark)
+        continue;
+      const char *join = !seen ? "" : seen == count - 1 ? " and " : ", ";
+      offset = strlen(examples);
+      snprintf(examples + offset, sizeof examples - offset, "%s“%s”", join, js_str(best[i], "name", ""));
+      ++seen;
+    }
+  }
+  int first = first_bit(common), second = first_bit(common & ~BIT(first));
+  if (second >= 0)
+    snprintf(out, DC_REASON, "%s. Try this for a similar mix of %s and %s.", examples, themes[first],
+             themes[second]);
+  else
+    snprintf(out, DC_REASON, "%s. %s", examples, suggestions[first]);
 }
 void dc_reasons(const Discovery *d, const Item *it, const DcFacts *f, int mins, char lines[3][220]) {
   int i = first_bit(f->genres & d->ref.genres);

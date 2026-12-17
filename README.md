@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.20
+## Download 1.2.21
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.20/tv.stremioorigin.iptv_1.2.20_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.20/Origins-Plus-1.2.20-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.20/Origins-Plus-1.2.20-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.20/Origins-Plus-1.2.20-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/tv.stremioorigin.iptv_1.2.21_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.20/Origins-Plus-1.2.20-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.21/Origins-Plus-1.2.21-SHA256.txt)
 
 ## First launch
 
@@ -45,7 +45,7 @@ Open **Tonight → For you ▾** on LG, Android TV, Fire TV or the local Mac bui
 - **Watch Together** asks who’s watching. Tick two or more available profiles. Likes and Loves guide the recommendations, with extra weight for Loves. A thumbs-down from any selected viewer excludes that title. The last confirmed group stays on this device for the active profile. Other locked profiles remain private. Use **Like** or **Love** on a few titles if there are no favourites yet.
 - **Smart Discovery** takes a request in English. Try “A British crime series like Broadchurch” or “A feel-good movie under 2 hours”. Scan the code on the TV and use your phone keyboard’s microphone. Android TV also offers speech input where supported. On Mac, use keyboard dictation or type. Review the text before choosing **Find suggestions**.
 - **Choose a mood** for seven ways to narrow down the evening. **Hidden Gems** looks for less popular titles rated at least 7.2 on IMDb.
-- **Convince Me** explains a pick using spoiler-free details. Press Down on a highlighted title or open it from the menu. Choose **All recommendations** to clear a selection.
+- **Convince Me** gives each viewer in **Watch Together** a separate explanation with up to three titles they liked or loved and the genres those titles share with the suggestion. The panel uses the confirmed group, flags missing matches and keeps other locked profiles private. Everyone in the room can see the examples while the panel is open. Single-viewer explanations stay the same. Press Down on a highlighted title or open it from the menu. Choose **All recommendations** to clear a selection.
 - **Smart Home** is off by default. Enable it in **Settings → Playback** to adapt Home to the time of day and day of the week. Switching it off restores your saved layout.
 
 Matching runs on your device without a paid AI service or API key. The app uses online catalogues for titles, genres and metadata. Your device or keyboard provider handles speech recognition. On TV the phone link sends text over the local network, so use a trusted Wi-Fi network.
