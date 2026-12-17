@@ -47,6 +47,40 @@ static struct {
 static unsigned generation;
 static Screen page;
 
+#include "core/discovery.h"
+#include "core/net.h"
+#include "core/httpd.h"
+#include "ui/qr.h"
+#include <strings.h>
+enum { CLOSED, EXPLORE, ASK, GROUP, MOOD, WHY, GEMS };
+static struct {
+  int panel, row, enabled, busy, catalogues, seedType, fromMenu;
+  unsigned ticket, profileHash;
+  char heading[256], query[512], qr[256], error[160], why[3][220];
+  double qrExpires;
+  char people[PROF_MAX][12];
+  int count, checked[PROF_MAX];
+  Discovery model;
+  Shelf results;
+  float score[PICKS];
+  DcFacts facts[PICKS];
+} ex;
+static unsigned revision, reasonId;
+static void leave_panel(void) {
+  if (ex.panel==ASK) {
+    tonight_keyboard(0);
+    httpd_discovery_close();
+    ex.ticket=0;
+    memset(ex.qr,0,sizeof ex.qr);
+  }
+  ex.panel=CLOSED; ex.row=0; ++reasonId;
+}
+static void reset_discovery(void) {
+  leave_panel();
+  dc_clear(&ex.model);
+  ++revision;
+  memset(&ex,0,sizeof ex);
+}
 int tonight_active(void) {
   return app_overlay == &page;
 }
@@ -55,10 +89,12 @@ static int current(void *context) {
          !strcmp(view.profile, profiles_active());
 }
 static void dismiss(void) {
+  reset_discovery();
   ++generation;
   if (tonight_active()) app_overlay = NULL;
   memset(&view, 0, sizeof view);
 }
+void tonight_close(void) { dismiss(); }
 static int supported(const char *type) {
   return !strcmp(type, "movie") || !strcmp(type, "series");
 }
@@ -251,13 +287,14 @@ void tonight_open(void) {
   }
 }
 static Shelf *active_shelf(void) {
-  return view.mode == RELATED ? &view.related : &view.mix;
+  return ex.enabled ? &ex.results : view.mode == RELATED ? &view.related : &view.mix;
 }
 static int matches(const Item *it) {
   return (view.mode != FILMS || !strcmp(it->type, "movie")) &&
          (view.mode != SHOWS || !strcmp(it->type, "series"));
 }
 static int choices(const Item **out) {
+  if (ex.busy) return 0;
   int n = 0, limit = limits[view.time].minutes;
   const Shelf *s = active_shelf();
   for (int i = 0; i < s->n; ++i) {
@@ -281,12 +318,14 @@ typedef struct {
   unsigned generation;
   Shelf *shelf;
   int index;
+  unsigned revision;
 } Lookup;
 static void duration_ready(cJSON *meta, void *ud) {
   Lookup job = *(Lookup *)ud;
   free(ud);
   if (!current((void *)(uintptr_t)job.generation)) return;
   --view.inflight;
+  if (job.shelf == &ex.results && job.revision != revision) return;
   const Item *items[PICKS];
   int n = choices(items);
   const Item *selected = view.cards && view.selected < n ? items[view.selected] : NULL;
@@ -303,7 +342,7 @@ static void duration_ready(cJSON *meta, void *ud) {
 /* Keep requests bounded on TVs. sb_meta may also answer synchronously
    from memory, so never start another request from its callback. */
 static int fill_times(void) {
-  if (!view.time) return 0;
+  if (!view.time || ex.busy) return 0;
   Shelf *s = active_shelf();
   int pending = 0;
   for (int i = 0; i < s->n; ++i) {
@@ -313,7 +352,7 @@ static int fill_times(void) {
     if (fit->state == WAITING && view.inflight < 3) {
       Lookup *job = malloc(sizeof *job);
       if (!job) break;
-      *job = (Lookup){generation, s, i};
+      *job = (Lookup){generation, s, i, revision};
       fit->state = FETCHING;
       ++view.inflight;
       sb_meta(it->type, it->id, duration_ready, job);
@@ -382,11 +421,13 @@ static int time_key(int k) {
   }
   return 0;
 }
+#include "discovery_panel.inc"
 static int key(int k) {
   if (!current((void *)(uintptr_t)generation)) {
     dismiss();
     return 1;
   }
+  if (ex.panel) return panel_key(k);
   if (time_key(k)) return 1;
   if (k == K_BACK || k == K_EXIT) {
     dismiss();
@@ -396,7 +437,8 @@ static int key(int k) {
   int n = choices(items);
   int d = k == K_LEFT ? -1 : k == K_RIGHT ? 1 : 0;
   if (view.cards) {
-    if (k == K_UP)
+    if (k == K_DOWN || k == K_INFO) explain(0,0);
+    else if (k == K_UP)
       view.cards = 0;
     else if (d && view.selected + d >= 0 && view.selected + d < n) {
       view.selected += d;
@@ -416,12 +458,13 @@ static int key(int k) {
     view.clock = 1;
   } else if (d) {
     int next = view.button + d;
-    if (next == RELATED && !view.seed.id[0]) next += d;
+    if (next == RELATED && (ex.enabled || !view.seed.id[0])) next += d;
     if (next >= MIX && next <= SHUFFLE) view.button = next;
   } else if (k == K_DOWN && n)
     view.cards = 1;
   else if (k == K_OK) {
-    if (view.button == SHUFFLE)
+    if (view.button == MIX) show_panel(EXPLORE);
+    else if (view.button == SHUFFLE)
       surprise(n);
     else {
       view.mode = view.button;
@@ -489,6 +532,7 @@ static void draw(void) {
     dismiss();
     return;
   }
+  if (ex.model.group && ex.profileHash != profiles_list_hash()) apply_discovery(0,0);
   int measuring = fill_times();
   const Item *items[PICKS];
   int n = choices(items);
@@ -500,8 +544,8 @@ static void draw(void) {
   if (it) picture(sb_bg_mid(it, url, sizeof url), 570, 0, 1350, 760, 0);
   gfx_rrect_h(570, 0, 1200, 760, 0, ink, col_alpha(ink, .08f));
   gfx_rrect_v(0, 220, SB_W, 540, 0, col_alpha(ink, 0), ink);
-  text_draw("What can I watch tonight?", 72, 48, 42, 750, white, 0, 1300, ALIGN_LEFT);
-  int loading = view.mode == RELATED ? view.relatedPending : view.pending;
+  text_draw(ex.enabled ? ex.heading : "What can I watch tonight?", 72, 48, 42, 750, white, 0, 1300, ALIGN_LEFT);
+  int loading = ex.enabled ? ex.busy : view.mode == RELATED ? view.relatedPending : view.pending;
   if (it) {
     describe(it, caption, sizeof caption);
     text_draw(caption, 74, 155, 26, 650, ACC2, 0, 1000, ALIGN_LEFT);
@@ -512,24 +556,26 @@ static void draw(void) {
     text_draw_wrapped(it->description, 74, 310, 946, 3, 28, 450, WHITE_A(210), 0, ALIGN_LEFT, 39);
   } else
     text_draw(measuring ? "Checking runtimes…" : loading ? "Finding suggestions…" :
+              ex.error[0] ? ex.error : ex.enabled && !ex.results.n ? "No matches. Open For you to change your selection." :
               view.time ? "Nothing fits here yet. Try a longer time or another category." :
                           "No new titles here yet. Try another selection.",
               74, 232, 38, 600, white, 0, 1500, ALIGN_LEFT);
   const char *labels[] = {"For you", "Movies", "Series", "Because you watched", "Surprise Me"};
   float x = 74;
   for (int i = MIX; i <= SHUFFLE; ++i) {
-    if (i == RELATED && !view.seed.id[0]) continue;
+    if (i == RELATED && (ex.enabled || !view.seed.id[0])) continue;
     const char *name = labels[i];
     if (i == RELATED) {
       snprintf(caption, sizeof caption, "%s %s", name, view.seed.name);
       name = caption;
     }
-    float w = text_width(name, 28, 650, 0) + 62;
+    float w = text_width(name, 28, 650, 0) + 62 + (i == MIX ? 26 : 0);
     if (w > 760) w = 760;
     int on = !view.clock && !view.cards && i == view.button;
     gfx_rrect(x, 470, w, 66, 33, on ? white : i == view.mode ? ACC : WHITE_A(24));
     if (i == SHUFFLE && !on) gfx_ring(x, 470, w, 66, 33, 2, ACC2);
     text_draw(name, x + 31, 484, 28, 650, on ? ink : white, 0, w - 60, ALIGN_LEFT);
+    if (i == MIX) icon_draw("peek_down", x + w - 53, 486, 34, on ? ink : white);
     hit_add(x, 470, w, 66, focus, NULL, 0, i);
     x += w + 18;
   }
@@ -548,13 +594,16 @@ static void draw(void) {
   }
   text_draw(view.menu ? "↑ ↓   Choose time      OK   Apply      Back   Cancel" :
             view.clock ? "OK   Choose time      ↓   Categories      Back   Close" :
-            view.cards ? "OK   View details      ↑   Options      Back   Close" :
+            view.cards ? "OK   View details      ↓   Convince Me      ↑   Options      Back   Close" :
+            view.button == MIX ? "OK   Explore      ↑   Time      ↓   Browse      Back   Close" :
                          "OK   Select      ↑   Time      ↓   Browse      Back   Close",
             74, 990, 25, 550, WHITE_A(195), 0, 1260, ALIGN_LEFT);
   if (n) {
     snprintf(count, sizeof count, "%d / %d", view.selected + 1, n);
     text_draw(count, 1844, 990, 25, 600, WHITE_A(195), 0, 290, ALIGN_RIGHT);
   }
+  if (view.cards) hit_act(303, 975, 235, 72, explain, 0, 0);
   draw_time();
+  draw_panel();
 }
-static Screen page = {.key = key, .draw = draw};
+static Screen page = {.key = key, .draw = draw, .text = discovery_text};

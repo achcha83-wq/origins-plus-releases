@@ -129,7 +129,34 @@ public class MainActivity extends SDLActivity {
        app was opened with, 2 a memory warning, 3 the launch's parameters as LG gives them ({"cast":1}) ---- */
     private static final java.util.concurrent.ConcurrentLinkedQueue<String> updateQ = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static volatile String link, params; private static volatile int trim;
+    // Explicit user gesture only. No microphone permission, audio files or API keys.
+    private static volatile String discoveryReply;
+    private static final int VOICE_PICK = 5683;
+    private int voiceTicket;
+    public static void discoverVoice(final int ticket) {
+        final MainActivity a = self;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            a.voiceTicket = ticket;
+            android.content.Intent ask = new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            ask.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                         android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            ask.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            ask.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "What would you like to watch?");
+            try { a.startActivityForResult(ask, VOICE_PICK); }
+            catch (RuntimeException unavailable) { discoveryReply = ticket + ":"; }
+        });
+    }
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != VOICE_PICK) return;
+        java.util.ArrayList<String> results = data != null && result == RESULT_OK
+            ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null;
+        discoveryReply = voiceTicket + ":" + (results == null || results.isEmpty() ? "" : results.get(0));
+    }
+
     public static String take(int what) {
+        if (what == 6) { String answer = discoveryReply; discoveryReply = null; return answer == null ? "" : answer; }
         if (what == 0) { String s = updateQ.poll(); return s == null ? "" : s; }
         if (what == 1) { String s = link; link = null; return s == null ? "" : s; }
         if (what == 3) { String s = params; params = null; return s == null ? "" : s; }

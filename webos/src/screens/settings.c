@@ -287,6 +287,7 @@ static void ts_closed(void *ud) { (void)ud; play_layout(); S.dirty = 1; }
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
   playS[n++] = playBase[4]; if (best_on() && !home_rows_only()) playS[n++] = playBase[15]; /* (Play from Home: under the best stream, while it is on) */
+  playS[n++] = playBase[16];
   playS[n++] = streamSettings[0];
   if (strcmp(store_get("streamAudio", "all"), "all")) playS[n++] = streamSettings[1];
   playS[n++] = playBase[1]; /* (picture size, the next episode card and skip intro: in the Player studio, its row above) */ { const TvCaps *tc = best_caps(); if (tc && tc->dv) playS[n++] = playBase[7]; }
@@ -326,6 +327,7 @@ static void build(void) {
   set_s(&playBase[3], "bgTrailer", "Trailers on Home", "A title's trailer plays once you rest on it a moment", OO, 2, look_def("bgTrailer"));
   set_s(&lookB[3], "trailerPlace", "Where", "Behind Home fills the screen; In the poster grows the poster you rest on", TRP, 2, look_def("trailerPlace")); lookB[3].sub = 1;
   audio_options();
+  set_s(&playBase[16], "smartHome", "Smart Home", "Adapt Home to the time of day. Turn off to restore your row order.", OO, 2, "false");
   set_s(&streamSettings[0], "streamAudio", "Stream languages",
         "Filter movie and series audio on this device.", audioOptions, sb_audio_count() + 1, "all");
   set_s(&streamSettings[1], "streamStrict", "Hide unlabelled streams",
@@ -442,7 +444,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bingeWatch")) store_set("enableNextVideo", v);
   if (!strcmp(k, "p2pTcpOnly")) p2p_connections_changed();
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreviews") || !strcmp(k, "uiSound") || !strcmp(k, "streamAudio")) play_layout();
-  if (!strcmp(k, "playFromHome") || !strcmp(k, "streamAudio") || !strcmp(k, "streamStrict")) board_invalidate();
+  if (!strcmp(k, "smartHome") || !strcmp(k, "playFromHome") || !strcmp(k, "streamAudio") || !strcmp(k, "streamStrict")) board_invalidate();
   if (!strcmp(k, "accent")) accent_apply();
   return 1;
 }
@@ -465,7 +467,7 @@ static void set_val(Setting *o, const char *v, int dir) {
       int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = i; S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return; } /* the same place, in the new language */
   store_set(o->k, v); S.dirty = 1;
   if (!strcmp(o->k, "defaultAudioTrack")) store_set("enableDefaultAudioTrack", strcmp(v, "orig") ? "true" : "false"); /* (a language: picked by itself; Original: the film's own. Kept for the phone's remote and older builds) */
-  if (!strcmp(o->k, "playFromHome") || !strcmp(o->k, "streamAudio") || !strcmp(o->k, "streamStrict")) board_invalidate(); /* (Home's buttons come and go with it) */
+  if (!strcmp(o->k, "smartHome") || !strcmp(o->k, "playFromHome") || !strcmp(o->k, "streamAudio") || !strcmp(o->k, "streamStrict")) board_invalidate(); /* (Home's buttons come and go with it) */
   if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "seekPreviews") || !strcmp(o->k, "uiSound") || !strcmp(o->k, "streamAudio")) play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "traktRows") || !strcmp(o->k, "traktMarks") || !strcmp(o->k, "traktCw")) board_invalidate(); /* Trakt's rows come and go on Home */
   if (!strncmp(o->k, "adOn_", 5)) { extern void board_addons_changed(void); board_addons_changed(); int ac = cat_of(addonS); if (ac >= 0) cats[ac].n = addon_opts(); return; } /* an addon on/off here: rows, metadata and streams follow */

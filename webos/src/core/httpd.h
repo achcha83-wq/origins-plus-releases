@@ -7,6 +7,9 @@
 #include <stddef.h>
 
 #define HTTPD_PORT 8099
+int httpd_discovery_open(char *out, size_t cap);
+int httpd_discovery_read(char *out, size_t cap);
+void httpd_discovery_close(void);
 
 /* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = the port is taken */
 int  httpd_start(void);

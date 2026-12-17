@@ -175,6 +175,50 @@ static void ts_page(Buf *b) {
     "x.open(\"GET\",location.pathname+\"/set?key=\"+encodeURIComponent(k.value.trim()));x.onload=function(){s.textContent=x.status===204?"); js(b, pt("Saved. You can close this page.")); b_s(b, ":"); js(b, pt("That doesn\xe2\x80\x99t look like an address.")); b_s(b, ";};"
     "x.onerror=function(){s.textContent="); js(b, pt("Can\xe2\x80\x99t reach the TV")); b_s(b, ";};x.send();};</script></body></html>");
 }
+/* An expiring, single-purpose phone form. A discovery code can never be
+   used to send a playback link or change an add-on setting. */
+static char discoverPath[48], discoverText[512];
+static double discoverUntil;
+static void discovery_page(Buf *b) {
+  head(b,"Origins+ · Smart Discovery");
+  b_s(b,"<h1>What would you like to watch?</h1>"
+    "<p>Tap the field and use your keyboard microphone, or type a request in English.</p>"
+    "<form id='ask'><input id='request' maxlength='120' required autocomplete='off' placeholder='A mystery like Broadchurch'>"
+    "<br><button>Send to Tonight</button></form><small id='status' role='status'></small>"
+    "<p style='margin-top:32px'>Only the text is sent to your device on this network. "
+    "Your keyboard handles dictation. You can review the text before searching.</p>"
+    "<script>const form=document.getElementById('ask'),q=document.getElementById('request'),s=document.getElementById('status');"
+    "form.onsubmit=async e=>{e.preventDefault();if(!q.value.trim())return;try{const r=await fetch(location.pathname+'?text='+encodeURIComponent(q.value.trim()),{cache:'no-store'});"
+    "s.textContent=r.ok?'Ready to review on your screen.':'Reopen Smart Discovery and scan the new code.';if(r.ok)q.value='';}"
+    "catch(e){s.textContent='Check your Wi-Fi and try again.'}};</script></body></html>");
+}
+static void discover_request(int fd, const char *target, const char *q) {
+  Buf b={0};
+  pthread_mutex_lock(&mu);
+  int valid=*discoverPath && mono()<discoverUntil && !strcmp(target,discoverPath);
+  if (valid && q) {
+    char raw[1600];
+    qparam(q,"text",raw,sizeof raw);
+    clean_text_n(raw,discoverText,sizeof discoverText,120);
+  } else if (valid) discovery_page(&b);
+  pthread_mutex_unlock(&mu);
+  reply(fd,!valid?404:q?204:200,"Content-Type: text/html; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n",b.p,b.n);
+  free(b.p);
+}
+void httpd_discovery_close(void) {
+  pthread_mutex_lock(&mu);
+  memset(discoverPath,0,sizeof discoverPath);
+  memset(discoverText,0,sizeof discoverText);
+  pthread_mutex_unlock(&mu);
+}
+int httpd_discovery_read(char *out,size_t cap) {
+  pthread_mutex_lock(&mu);
+  int ok=discoverText[0] && mono()<discoverUntil;
+  if (ok) snprintf(out,cap,"%s",discoverText);
+  memset(discoverText,0,sizeof discoverText);
+  pthread_mutex_unlock(&mu);
+  return ok;
+}
 static void handle(int fd) {
   char req[MAX_REQ + 1]; size_t got = 0;
   while (got < MAX_REQ) { ssize_t r = recv(fd, req + got, MAX_REQ - got, 0); if (r <= 0) break; got += (size_t)r; req[got] = 0; if (strstr(req, "\r\n\r\n") || strstr(req, "\n\n")) break; }
@@ -182,6 +226,7 @@ static void handle(int fd) {
   char *sp1 = strchr(req, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
   if (!sp1 || !sp2 || strncmp(req, "GET ", 4)) { reply(fd, 404, NULL, NULL, 0); return; }
   *sp2 = 0; char *target = sp1 + 1, *q = strchr(target, '?'); if (q) *q++ = 0;
+  if (!strncmp(target,"/pick/",6)) { discover_request(fd,target,q); return; }
   /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt or /trakt/set */
   const char *rest = NULL;
   if (!strncmp(target, "/t/", 3) && strlen(target) >= 19 && !strncmp(target + 3, tok, 16)) {
@@ -280,6 +325,28 @@ static int lan_ip(char *out, size_t cap) {
     if ((h >> 16) == 0xa9fe || (h >> 8) == 0xc0a831 || h == 0) continue;
     inet_ntop(AF_INET, &a, out, (socklen_t)cap); }
   freeifaddrs(ifs); return out[0] != 0;
+}
+int httpd_discovery_open(char *out,size_t cap) {
+  char ip[64];
+  unsigned char bytes[16];
+  out[0]=0;
+  httpd_discovery_close();
+#ifdef SB_MAC
+  if (!getenv("SB_PHONE_LAN")) return 0;
+#endif
+  if (!httpd_start() || !lan_ip(ip,sizeof ip)) return 0;
+  int fd=open("/dev/urandom",O_RDONLY);
+  if (fd<0) return 0;
+  int ok=read(fd,bytes,sizeof bytes)==sizeof bytes;
+  close(fd);
+  if (!ok) return 0;
+  pthread_mutex_lock(&mu);
+  strcpy(discoverPath,"/pick/");
+  for (int i=0;i<16;++i) snprintf(discoverPath+6+i*2,3,"%02x",bytes[i]);
+  discoverUntil=mono()+300;
+  snprintf(out,cap,"http://%s:%d%s",ip,port,discoverPath);
+  pthread_mutex_unlock(&mu);
+  return 1;
 }
 int httpd_url(const char *suffix, char *out, size_t cap) {
   char ip[64]; out[0] = 0;

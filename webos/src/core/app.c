@@ -584,7 +584,11 @@ static void corner_glass(void) { float f = fminf(1, topNav.cornerF[NAV_SET].v + 
   int nd = chipFocused(NAV_SET) || chipFocused(NAV_SEARCH); if (nd) lg_squish(&x, &y, &w, &h, nudge_x(&topNav.nudge), nudge_y(&topNav.nudge)); /* (pushed against the end: it bulges, as the clock's) */
   lgSeed = 1; lg_glass(x, y, w, h, h / 2, ACC, 0.85f + 0.3f * f);
   if (f > 0.004f) { gfx_opacity_push(f); gfx_rrect_v(x, y, w, h, h / 2, WHITE_A(46), WHITE_A(18)); gfx_ring(x, y, w, h, h / 2, 1.5f, WHITE_A(64)); gfx_opacity_pop(); } } /* focused, the whole glass lights as the clock's does, in white light only (no accent: the accent's purple read too strong here) */
-void app_overlay_close(void) { if (app_overlay) { app_overlay->key(K_BACK); app_overlay = NULL; } } /* the guide, a card or a menu closed as Back closes it (its marks kept as usual): something else opens over everything */
+void tonight_keyboard(int on) {
+  if (on) SDL_StartTextInput();
+  else SDL_StopTextInput();
+}
+void app_overlay_close(void) { if (tonight_active()) tonight_close(); else if (app_overlay) { app_overlay->key(K_BACK); app_overlay = NULL; } } /* the guide, a card or a menu closed as Back closes it (its marks kept as usual): something else opens over everything */
 static void chip_focus(int i, int b) { (void)b; if (!topNav.active || topNav.idx != i) { topnav_flush(1); if (!topNav.active) { topNav.active = 1; } topNav.idx = i; topnav_paint(); } }
 static void chip_act(int i, int b) { (void)b; Scr tg = chipScr(i); Scr cur = (SCR == SCR_DETAIL || SCR == SCR_SIM) ? SCR_HOME : SCR; int ci = -1; for (int j = 2; j <= NAV_LIB; j++) if (chipScr(j) == cur) ci = j;
   app_overlay_close();

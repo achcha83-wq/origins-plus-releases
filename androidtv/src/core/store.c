@@ -43,8 +43,8 @@ const char *store_data_dir(void) { return dir; }
 static const char *const PERSON[] = { "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews", "seekPreviewsWait", "skipIntro",
   "aspectMode", "bgTrailer", "bgTrailerVol", "trailerPlace", "subsLang", "subsMode", "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle",
   "subsBright", "subsPosPct", "subsPosition", "subsAssStyle", "defaultAudioTrack", "enableDefaultAudioTrack", "uiSound", "accent", "clockFormat", "spoilers",
-  "ssDelay", "uiLang", "libSort", "homeLayout", "homeScale", "homeStyle", "traktScrobble", "traktMarks", "traktCw", "traktRows",
-  "lib", "streams", "notifs", "cwHide", "upHide", "twHide", "twPbDrop", "livePins", "liveRecent", "showPrefs", "wlDay", "prevReadySeen",
+  "ssDelay", "uiLang", "libSort", "homeLayout", "smartHome", "homeScale", "homeStyle", "traktScrobble", "traktMarks", "traktCw", "traktRows",
+  "lib", "watchGroup", "streams", "notifs", "cwHide", "upHide", "twHide", "twPbDrop", "livePins", "liveRecent", "showPrefs", "wlDay", "prevReadySeen",
   "tasteMarks", "tasteStarts", "tasteQuiet", "tasteLast", "tasteRest", "tasteFall", "tasteCalls", "tasteListed", "tasteMoods", "tasteOffered", NULL }; /* (Taste: core/taste.h) */
 const char *store_person_key_at(int i) { return i >= 0 && i < (int)(sizeof PERSON / sizeof *PERSON) ? PERSON[i] : NULL; }
 int store_is_person_key(const char *k) { if (!k) return 0; if (!strncmp(k, "aspect_", 7) || !strncmp(k, "adOn_", 5)) return 1; /* (a film's picture size; an addon on or off: a person's, each key its own) */ for (int i = 0; PERSON[i]; i++) if (!strcmp(PERSON[i], k)) return 1; return 0; }
@@ -135,6 +135,14 @@ void store_person_attach(cJSON *tree, const char *file) {
 int store_person_on(void) { return P.j != NULL; }
 /* a JSON file of the data folder read whole (a person's file, a parked list): NULL when absent; a file that fails to
    parse is kept aside as <file>.bad and *bad set (never another person's data in its place) */
+/* A read-only visitor must never invoke the owner's recovery path. */
+cJSON *store_peek_json(const char *file) {
+  char *data = read_all(file, NULL);
+  if (!data) return NULL;
+  cJSON *j = cJSON_Parse(data);
+  free(data);
+  return j;
+}
 cJSON *store_read_json(const char *file, int *bad) { if (bad) *bad = 0; char *t = read_all(file, NULL); if (!t) return NULL; cJSON *j = cJSON_Parse(t); free(t);
   if (!j) { char b[1300]; snprintf(b, sizeof b, "%s.bad", file); rename(file, b); if (bad) *bad = 1; fprintf(stderr, "[store] a state file did not read: kept aside\n"); } return j; }
 int store_write_json(const char *file, const cJSON *j) { char *x = cJSON_PrintUnformatted(j); if (!x) return 0; int ok = write_all(file, x, strlen(x)); free(x); return ok; }

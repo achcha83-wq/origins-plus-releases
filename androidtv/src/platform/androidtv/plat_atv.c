@@ -260,6 +260,12 @@ void plat_luna_pump(void) {
   JNIEnv *e = atv_env(); static jmethodID take; if (!take) take = atv_method(e, 0, "take", "(I)Ljava/lang/String;"); if (!take) return;
   char b[2048];
   if (job.id) for (int i = 0; i < 4; i++) { atv_jstr(e, (jstring)(*e)->CallStaticObjectMethod(e, atv_class(e, 0), take, (jint)0), b, sizeof b); if (!atv_check(e) || !b[0]) break; if (job.cb) job.cb(b, job.ud); }
+  extern int tonight_active(void);
+  extern void tonight_voice(const char *);
+  if (tonight_active()) {
+    atv_jstr(e, (jstring)(*e)->CallStaticObjectMethod(e, atv_class(e, 0), take, (jint)6), b, sizeof b);
+    if (atv_check(e) && b[0]) tonight_voice(b);
+  }
   static int editing;
   if (editing != xt_typing()) { editing = xt_typing(); atv_call_int("xtKeyboard", editing); }
   if (editing) {
