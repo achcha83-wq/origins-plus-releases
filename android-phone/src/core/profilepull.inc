@@ -1,28 +1,17 @@
-/* Mobile is a read-only client of the encrypted profile carrier. No write
-   queue, legacy migration or push-back on this path. Stremio's ordinary
-   main library still uses its own normal sync. Callbacks run on the UI thread. */
+/* Initial sign-in and explicit restore. Ongoing changes use the same
+   encrypted revision merge and write queue as the TV and Mac clients. */
 #include "sbcrypto.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <ctype.h>
 #include <unistd.h>
-__attribute__((weak)) void profcarry_applied(void) {}
-void profcarry_lib_changed(const cJSON *item) {
-  (void)item;
-}
-
-typedef struct {
-  char id[25];
-  double mt, received, pending;
-} MobileItem;
-enum { GET_LIST, GET_PREFS, GET_LIBRARY };
+enum { GET_LIST, GET_PREFS };
 static struct {
   char account[80], dir[1200];
   int paired, candidate, status, step, offered, paused;
   uintptr_t token;
   cJSON *list;
-  MobileItem *items;
-  int count, capacity;
+  int background;
 } pull;
 
 static const char *current_account(void) {
@@ -52,6 +41,7 @@ static void complete_pull(int status) {
   if (pull.candidate)
     sbx_forget_local();
   pull.candidate = 0;
+  pull.background = 0;
   pull.status = status;
   ++pull.token;
 }
@@ -97,7 +87,9 @@ static void request_rows(int step, cJSON *ids) {
 }
 static void request_list(void) {
   char id[25];
+  pthread_mutex_lock(&kmu);
   sbx_id(nm_list(), id);
+  pthread_mutex_unlock(&kmu);
   cJSON *ids = cJSON_CreateArray();
   cJSON_AddItemToArray(ids, cJSON_CreateString(id));
   request_rows(GET_LIST, ids);
@@ -124,10 +116,12 @@ static void select_account(int automatic) {
     return;
   uintptr_t token = pull.token + 1;
   cJSON_Delete(pull.list);
-  free(pull.items);
+  reset_session();
   memset(&pull, 0, sizeof pull);
   pull.token = token;
+  pthread_mutex_lock(&kmu);
   sbx_forget_local();
+  pthread_mutex_unlock(&kmu);
   if (!*a)
     return;
   snprintf(pull.account, sizeof pull.account, "%s", a);
@@ -156,96 +150,23 @@ static void select_account(int automatic) {
       return;
     }
     pull.paired = 1;
-    if (!pull.paused)
+    if (!pull.paused) {
+      pull.background = 1;
       profcloud_pull();
+    }
   }
 }
 void profcloud_signin(int automatic) {
   select_account(!!automatic);
 }
+void profcloud_enable(void) {
+  if (!same_account() || !pull.dir[0] || !pull.paused) return;
+  char flag[1280];
+  snprintf(flag, sizeof flag, "%s/paused", pull.dir);
+  if (!unlink(flag) || errno == ENOENT) pull.paused = 0;
+}
 int profcloud_auto(void) {
   return profcloud_paired() && !pull.paused;
-}
-void profcarry_tick(void) {
-  select_account(-1);
-}
-void profcarry_fetch(void) {
-  if (!pull.paused)
-    profcloud_pull();
-}
-
-/* The standard library metadata pass discovers secondary library rows. */
-void profcarry_seen(const char *id, double mt) {
-  if (!profcloud_paired() || !id || !strncmp(id, "opx1", 4) || strlen(id) != 24 || !profcarry_ours(id))
-    return;
-  for (int i = 0; i < pull.count; i++)
-    if (!strcmp(pull.items[i].id, id)) {
-      pull.items[i].mt = mt;
-      return;
-    }
-  if (pull.count == pull.capacity) {
-    int cap = pull.capacity + 128;
-    MobileItem *n = realloc(pull.items, sizeof(*n) * cap);
-    if (!n)
-      return;
-    pull.items = n;
-    pull.capacity = cap;
-  }
-  MobileItem *m = pull.items + pull.count++;
-  *m = (MobileItem){.mt = mt};
-  memcpy(m->id, id, 25);
-}
-static void next_library_batch(void) {
-  cJSON *ids = cJSON_CreateArray();
-  int n = 0;
-  for (int i = 0; i < pull.count && n < 64; i++) {
-    MobileItem *m = pull.items + i;
-    if (m->mt <= m->received)
-      continue;
-    m->pending = m->mt;
-    cJSON_AddItemToArray(ids, cJSON_CreateString(m->id));
-    n++;
-  }
-  if (n)
-    request_rows(GET_LIBRARY, ids);
-  else {
-    cJSON_Delete(ids);
-    complete_pull(CLOUD_OK);
-  }
-}
-static void library_rows(const cJSON *rows) {
-  int changed = 0;
-  const cJSON *it;
-  cJSON_ArrayForEach(it, rows) {
-    char name[200];
-    cJSON *v = carry_unwrap(it, name, sizeof name);
-    size_t ll = strlen(nm_lib());
-    if (v && !strncmp(name, nm_lib(), ll)) {
-      char *pid = name + ll, *end = strchr(pid, ':');
-      if (end && end > pid && end - pid <= 10) {
-        *end = 0;
-        const Profile *p = profiles_get(pid);
-        if (p && !p->del && strcmp(pid, PROF_MAIN)) {
-          cJSON *a = cJSON_CreateArray();
-          cJSON_AddItemToArray(a, v);
-          v = NULL;
-          changed += profsync_plib_take(pid, a);
-          cJSON_Delete(a);
-        }
-      }
-    }
-    cJSON_Delete(v);
-  }
-  for (int i = 0; i < pull.count; i++) {
-    MobileItem *m = pull.items + i;
-    if (m->pending > 0) {
-      m->received = m->pending;
-      m->pending = 0;
-    }
-  }
-  if (changed)
-    profcarry_applied();
-  next_library_batch();
 }
 static const char *record_id(const cJSON *entry) {
   return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "id"));
@@ -296,7 +217,14 @@ static void receive_list(const cJSON *rows) {
   cJSON_ArrayForEach(e, pull.list) if (!removed(e)) {
     char id[25];
     snprintf(name, sizeof name, "%s%s", nm_pref(), record_id(e));
+    pthread_mutex_lock(&kmu);
     sbx_id(name, id);
+    pthread_mutex_unlock(&kmu);
+    cJSON_AddItemToArray(ids, cJSON_CreateString(id));
+    snprintf(name, sizeof name, "activity:%s", record_id(e));
+    pthread_mutex_lock(&kmu);
+    sbx_id(name, id);
+    pthread_mutex_unlock(&kmu);
     cJSON_AddItemToArray(ids, cJSON_CreateString(id));
   }
   request_rows(GET_PREFS, ids);
@@ -310,6 +238,8 @@ static void receive_prefs(const cJSON *rows) {
     cJSON *v = carry_unwrap(it, name, sizeof name);
     if (v && !strncmp(name, nm_pref(), len) && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(v, "k")))
       cJSON_AddItemToObject(prefs, name + len, v);
+    else if (v && !strncmp(name, "activity:", 9) && cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(v, "items")))
+      cJSON_AddItemToObject(prefs, name, v);
     else
       cJSON_Delete(v);
   }
@@ -329,19 +259,22 @@ static void receive_prefs(const cJSON *rows) {
   }
   pull.paired = 1;
   pull.candidate = 0;
-  int changed = profiles_restore(pull.list);
+  int changed = pull.background ? profiles_merge(pull.list) : profiles_restore(pull.list);
   cJSON_ArrayForEach(it, pull.list) if (!removed(it)) {
     const char *id = record_id(it);
-    changed += profsync_restore_bundle(id, cJSON_GetObjectItemCaseSensitive(prefs, id));
+    if (pull.background) changed += profsync_merge_bundle(id, cJSON_GetObjectItemCaseSensitive(prefs, id), NULL);
+    else changed += profsync_restore_bundle(id, cJSON_GetObjectItemCaseSensitive(prefs, id));
+    char name[32];
+    snprintf(name, sizeof name, "activity:%s", id);
+    changed += profsync_activity_take(id, cJSON_GetObjectItemCaseSensitive(prefs, name), NULL);
   }
   cJSON_Delete(prefs);
   if (first || changed) {
     store_flush();
     profcarry_applied();
   }
-  next_library_batch();
-  if (first)
-    sb_sync_soon(1);
+  complete_pull(CLOUD_OK);
+  sb_sync_soon(1);
 }
 static void mobile_response(int status, const unsigned char *bytes, size_t len, void *ud) {
   (void)len;
@@ -355,7 +288,6 @@ static void mobile_response(int status, const unsigned char *bytes, size_t len, 
     receive_list(rows);
   else if (pull.step == GET_PREFS)
     receive_prefs(rows);
-  else
-    library_rows(rows);
+
   net_json_free(j);
 }

@@ -566,7 +566,7 @@ static float g_sync_options(float x, float y, float w, int compact) {
   for (int i = 0; i < 2; ++i) {
     float cy = y + (i + 0.5f) * rh;
     const char *label = i ? "Sync IPTV" : "Sync profiles and settings";
-    const char *hint = i ? "From your encrypted backup" : "Automatically from the cloud";
+    const char *hint = i ? "From your encrypted backup" : "Keep changes in sync on all devices";
     text_draw(T(label), x + 24, cy - (compact ? 0 : 15) - text_line_height(F_BODY)/2, F_BODY, 650, TXT, 0, w - 150, ALIGN_START);
     if (!compact) text_draw(T(hint), x + 24, cy + 4, F_SMALL, 500, TXT2, 0, w - 150, ALIGN_START);
     switch_draw(x + w - 106, cy - 23, i ? G.syncIPTV : G.syncCloud);

@@ -127,12 +127,14 @@ void notify_dismiss(const char *id) {
   cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched"); cJSON_AddStringToObject(s, "lastWatched", iso); lib_save(l); /* (synced: the other apps see it seen too) */
 }
 
-/* dismissed by hand from Continue Watching / Upcoming: kept on this device, and only until something happens that
+/* dismissed by hand from Continue Watching / Upcoming: saved per profile until something happens that
    puts the title back (Continue Watching: it is watched or marked again, or an episode newer than the dismissal comes
    out; Upcoming: the next episode is another one) */
 static cJSON *hide_node(const char *k) { cJSON *n = store_node(k); if (cJSON_IsObject(n)) return n; store_set_node(k, cJSON_CreateObject()); return store_node(k); }
 void notify_cw_dismiss(const Item *it) {
-  cJSON *l = lib_get(it->id); if (!l) return; if (it->newEp) notify_dismiss(it->id); /* (its new episodes seen, as the official apps dismiss: synced) */
+  if (!it || !it->id[0]) return;
+  if (it->newEp) notify_dismiss(it->id);
+  cJSON *l = lib_get(it->id); /* (its new episodes seen, as the official apps dismiss: synced) */
   cJSON *n = hide_node("cwHide"), *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "lw", js_str(js_obj(l, "state"), "lastWatched", "")); cJSON_AddNumberToObject(o, "at", (double)time(NULL));
   cJSON_DeleteItemFromObjectCaseSensitive(n, it->id); cJSON_AddItemToObject(n, it->id, o);
   double now = (double)time(NULL); cJSON *e = n->child; while (e) { cJSON *nx = e->next; if (now - js_num(e, "at", 0) > 400 * 86400.0) cJSON_Delete(cJSON_DetachItemViaPointer(n, e)); e = nx; } /* (a year on: forgotten) */
@@ -140,8 +142,15 @@ void notify_cw_dismiss(const Item *it) {
 }
 int notify_cw_hidden(const cJSON *l, double newestNew) {
   const cJSON *o = cJSON_GetObjectItemCaseSensitive(store_node("cwHide"), js_str(l, "_id", "")); if (!o) return 0;
-  if (strcmp(js_str(o, "lw", ""), js_str(js_obj(l, "state"), "lastWatched", ""))) return 0; /* watched or marked since */
-  return !(newestNew > js_num(o, "at", 0)); /* an episode out since the dismissal: back */
+  double at = js_num(o, "at", 0);
+  if (at <= 0 || newestNew > at) return 0;
+  /* Library and profile rows can arrive in either order. Older progress,
+     absent timestamps and equivalent ISO representations are not rewatches. */
+  const cJSON *state = js_obj(l, "state");
+  double last = iso_time(js_str(state, "lastWatched", ""));
+  double stamp = js_num(state, "lastWatched", 0);
+  if (stamp > 0) last = stamp > 1e11 ? stamp / 1000.0 : stamp;
+  return last <= at || last <= iso_time(js_str(o, "lw", "")); /* an episode out since the dismissal: back */
 }
 void notify_up_dismiss(const Item *it) {
   if (!it->videoId[0]) return; cJSON *n = hide_node("upHide"); double now = (double)time(NULL);

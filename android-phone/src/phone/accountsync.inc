@@ -27,6 +27,7 @@ static void sync_open(int iptv, int next) {
 }
 static void sync_action(int iptv, int unused) {
   (void)unused;
+  if (!iptv) profcloud_enable();
   sync_open(iptv, 0);
 }
 /* Sign-in preferences are independent. IPTV never runs as part of an

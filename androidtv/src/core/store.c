@@ -43,7 +43,7 @@ const char *store_data_dir(void) { return dir; }
 static const char *const PERSON[] = { "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews", "seekPreviewsWait", "skipIntro",
   "aspectMode", "bgTrailer", "bgTrailerVol", "trailerPlace", "subsLang", "subsMode", "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle",
   "subsBright", "subsPosPct", "subsPosition", "subsAssStyle", "defaultAudioTrack", "enableDefaultAudioTrack", "uiSound", "accent", "clockFormat", "spoilers",
-  "ssDelay", "uiLang", "libSort", "homeLayout", "liveTabOrder", "smartHome", "homeScale", "homeStyle", "traktScrobble", "traktMarks", "traktCw", "traktRows",
+  "ssDelay", "uiLang", "libSort", "streamAudio", "streamStrict", "homeLayout", "liveTabOrder", "smartHome", "homeScale", "homeStyle", "traktScrobble", "traktMarks", "traktCw", "traktRows",
   "lib", "watchGroup", "streams", "notifs", "cwHide", "upHide", "twHide", "twPbDrop", "livePins", "liveRecent", "showPrefs", "wlDay", "prevReadySeen",
   "tasteMarks", "tasteStarts", "tasteQuiet", "tasteLast", "tasteRest", "tasteFall", "tasteCalls", "tasteListed", "tasteMoods", "tasteOffered", NULL }; /* (Taste: core/taste.h) */
 const char *store_person_key_at(int i) { return i >= 0 && i < (int)(sizeof PERSON / sizeof *PERSON) ? PERSON[i] : NULL; }
@@ -72,7 +72,10 @@ static void ttouch(Tree *t) { t->dirty = 1; t->dirtyAt = SDL_GetTicks(); t->stal
 static void touch_key(const char *k) { ttouch(tree_of(k)); if (personSetHook && store_is_person_key(k)) personSetHook(k); }
 /* the Appearance studio's previews (screens/board.c): a value read in place of the kept one while it is shown, never saved nor synced */
 static struct { char k[32], v[64]; } prevKV[8]; static int nPrev;
-const char *store_kept(const char *k, const char *def) { cJSON *v = find(k); return cJSON_IsString(v) && v->valuestring ? v->valuestring : def; }
+const char *store_kept(const char *k, const char *def) { cJSON *v = find(k);
+  /* Older releases kept stream language choices on the device. */
+  if (!v && P.j && (!strcmp(k, "streamAudio") || !strcmp(k, "streamStrict"))) v = tfind(&R, k);
+  return cJSON_IsString(v) && v->valuestring ? v->valuestring : def; }
 const char *store_get(const char *k, const char *def) { for (int i = 0; i < nPrev; i++) if (!strcmp(prevKV[i].k, k)) return prevKV[i].v; return store_kept(k, def); }
 void store_preview(const char *k, const char *v) { int i = 0; while (i < nPrev && strcmp(prevKV[i].k, k)) i++;
   if (!v) { if (i < nPrev) { prevKV[i] = prevKV[--nPrev]; serial++; } return; }

@@ -17,7 +17,7 @@ void notify_refresh(void);                  /* ask now (a series just added, the
 int  notify_new(const cJSON *libItem, char *vid, size_t cap, double *newestAt);
 int  notify_upcoming(ItemList *out);        /* Upcoming: soonest first; 0 = nothing coming */
 void notify_dismiss(const char *id);        /* seen: the series' last watch is now (as the official apps dismiss) */
-void notify_cw_dismiss(const Item *it);    /* out of Continue Watching until it is watched or marked again, or a newer episode comes out (this device) */
+void notify_cw_dismiss(const Item *it);    /* out of Continue Watching until it is watched or marked again, or a newer episode comes out (this profile) */
 int  notify_cw_hidden(const cJSON *lib, double newestNew); /* that dismissal still holds (newestNew: the newest new episode's air time, s; 0 none) */
 void notify_up_dismiss(const Item *it);    /* out of Upcoming until its next episode is another one (this device) */
 #endif

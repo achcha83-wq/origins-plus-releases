@@ -14,6 +14,9 @@
 #define SB_PROFSYNC_H
 #include "cJSON.h"
 
+cJSON *profsync_library_copy(const char *profile, const char *title, const char *modified);
+cJSON *profsync_activity(const char *id);
+int profsync_activity_take(const char *id, const cJSON *data, int *missing);
 void   profsync_init(void);
 unsigned profsync_serial(void);                            /* changes whenever something that travels changed here (cheap: the carrier's trigger) */                                /* once, after the store: revisions kept for local changes */
 cJSON *profsync_bundle(const char *id);                    /* a profile's preferences (main's too), with their revisions */

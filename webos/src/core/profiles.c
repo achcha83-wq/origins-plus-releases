@@ -22,11 +22,18 @@ static cJSON *pl(void) { cJSON *p = store_root_node("profiles"); return cJSON_Is
 static const char *pjs(const cJSON *o, const char *k, const char *d) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k); return cJSON_IsString(v) && v->valuestring ? v->valuestring : d; }
 static double pjn(const cJSON *o, const char *k, double d) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k); return cJSON_IsNumber(v) ? v->valuedouble : d; }
 
+#include "core/sbrand.h"
 const char *profiles_device(void) { static char dev[12]; const char *c = store_root_get("castId", ""); /* (read each time: one lookup) */
   if (strlen(c) >= 8) { snprintf(dev, sizeof dev, "%.8s", c); return dev; }
-  if (!dev[0]) snprintf(dev, sizeof dev, "dev00000"); return dev; }
+  const char *saved = store_root_get("syncDevice", "");
+  if (strlen(saved) >= 8) { snprintf(dev, sizeof dev, "%.8s", saved); return dev; }
+  unsigned val;
+  if (sb_random((unsigned char *)&val, sizeof val)) {
+    snprintf(dev, sizeof dev, "%08x", val);
+    store_root_set("syncDevice", dev);
+  } else snprintf(dev, sizeof dev, "dev00000");
+  return dev; }
 
-#include "core/sbrand.h"
 static int rnd(unsigned char *b, size_t n) { return sb_random(b, n); } /* (the system's source only: without it, no new id and no lock code) */
 
 static void rec_from(Profile *p, const cJSON *o) { memset(p, 0, sizeof *p);
@@ -172,7 +179,12 @@ void profiles_account_enter(const char *a) {
   cJSON *p = pl();
   if (p && strcmp(pjs(p, "acct", ""), pacct)) { fprintf(stderr, "[profiles] a list of another account at start: parked\n"); char was[12]; snprintf(was, sizeof was, "%s", pjs(p, "acct", "")); char keep[12]; snprintf(keep, sizeof keep, "%s", pacct); snprintf(pacct, sizeof pacct, "%s", was); profiles_account_leave(); snprintf(pacct, sizeof pacct, "%s", keep); p = NULL; }
   if (!p && pacct[0]) { char f[1200]; park_name(pacct, f, sizeof f); int bad = 0; cJSON *j = store_read_json(f, &bad);
-    if (j && cJSON_IsObject(j)) { cJSON_DeleteItemFromObjectCaseSensitive(j, "parkedAt"); store_root_set_node("profiles", j); store_remove_file(f); fprintf(stderr, "[profiles] this account's profiles back\n"); } else cJSON_Delete(j);
+    if (j && cJSON_IsObject(j)) { cJSON_DeleteItemFromObjectCaseSensitive(j, "parkedAt"); cJSON *saved = cJSON_DetachItemFromObjectCaseSensitive(j, "mainActivity");
+      const cJSON *entry;
+      cJSON_ArrayForEach(entry, saved) if (entry->string && store_is_person_key(entry->string) && strcmp(entry->string,"lib"))
+        store_root_set_node(entry->string, cJSON_Duplicate(entry, 1));
+      cJSON_Delete(saved);
+      store_root_set_node("profiles", j); store_remove_file(f); fprintf(stderr, "[profiles] this account's profiles back\n"); } else cJSON_Delete(j);
     if (bad) { /* the parked list did not read: rebuilt from the profile files present, never reduced to main alone */
       DIR *d = opendir(store_data_dir()); struct dirent *de; char pre[40]; snprintf(pre, sizeof pre, "profile-%s-", pacct); size_t pl0 = strlen(pre);
       while (d && (de = readdir(d))) if (!strncmp(de->d_name, pre, pl0) && strstr(de->d_name, ".json") && !strstr(de->d_name, ".bad")) { char id[12]; snprintf(id, sizeof id, "%.*s", (int)(strcspn(de->d_name + pl0, ".")), de->d_name + pl0);
@@ -193,6 +205,17 @@ void profiles_account_leave(void) {
   cJSON *p = pl(); store_person_attach(NULL, NULL);
   if (p && pacct[0]) {
     cJSON *c = cJSON_Duplicate(p, 1); cJSON_DeleteItemFromObjectCaseSensitive(c, "active"); cJSON_AddStringToObject(c, "active", PROF_MAIN);
+    /* Main uses the root store. Park its activity with the signed-out
+       account so a different login cannot inherit or publish it. */
+    cJSON *saved = cJSON_AddObjectToObject(c, "mainActivity");
+    const char *const keys[] = {"cwHide","upHide","twHide","twPbDrop","livePins","liveRecent",
+      "showPrefs","watchGroup","tasteMarks","tasteStarts","tasteMoods","tasteQuiet","tasteLast",
+      "tasteFall","tasteCalls","tasteRest","tasteListed","tasteOffered","prevReadySeen",NULL};
+    for (int i = 0; keys[i]; i++) {
+      const cJSON *v = store_root_node(keys[i]);
+      if (v) cJSON_AddItemToObject(saved, keys[i], cJSON_Duplicate(v, 1));
+      store_root_remove(keys[i]);
+    }
     { struct timespec tw; clock_gettime(CLOCK_REALTIME, &tw); static double lastAt; double at = tw.tv_sec + tw.tv_nsec / 1e9; if (at <= lastAt) at = lastAt + 0.001; lastAt = at; cJSON_AddNumberToObject(c, "parkedAt", at); } /* (to the millisecond, never two alike: the oldest is always the one parked first) */ char f[1200]; park_name(pacct, f, sizeof f); store_write_json(f, c); cJSON_Delete(c);
     fprintf(stderr, "[profiles] this account's profiles parked\n");
     /* two parked accounts at most: the oldest goes, with its profiles' files */

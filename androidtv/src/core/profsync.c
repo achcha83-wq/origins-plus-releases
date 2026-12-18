@@ -36,8 +36,15 @@ static void rev_drop(const char *id) { cJSON *p = store_root_node("profiles"), *
 static const struct { const char *pre, *bun; int vmax; } KF[] = { { "aspect_", "aspect", 32 }, { "adOn_", "addons", 8 } };
 #define NKF ((int)(sizeof KF / sizeof *KF))
 static int kfam(const char *k) { for (int i = 0; k && i < NKF; i++) if (!strncmp(k, KF[i].pre, strlen(KF[i].pre))) return i; return -1; }
-static int travels(const char *k) { return k && !derived(k) && (store_is_person_pref(k) || kfam(k) >= 0); }
-static const char *const FAM[] = { "cwHide", "upHide", "twHide", "twPbDrop", "showPrefs", "tasteMarks", "tasteStarts", NULL }; /* a person's sets: each entry its own revision (see the sets below); Taste's marks and starts too */
+static int structured(const char *key);
+static int travels(const char *k) { return k && !derived(k) && (store_is_person_pref(k) || kfam(k) >= 0 || structured(k) || !strcmp(k, "prevReadySeen") || !strcmp(k, "tasteListed") || !strcmp(k, "tasteOffered")); }
+static const char *const FAM[] = { "cwHide", "upHide", "twHide", "twPbDrop", "showPrefs", "tasteMarks", "tasteStarts", "livePins", "liveRecent", "tasteQuiet", "tasteMoods", "tasteRest", NULL }; /* a person's sets: each entry its own revision (see the sets below); Taste's marks and starts too */
+#define NFAM (sizeof FAM / sizeof *FAM)
+static int live_family(int f) { return !strcmp(FAM[f], "livePins") || !strcmp(FAM[f], "liveRecent"); }
+static int structured(const char *key) {
+  return !strcmp(key, "watchGroup") || !strcmp(key, "tasteLast") ||
+         !strcmp(key, "tasteFall") || !strcmp(key, "tasteCalls");
+}
 static int fam_of(const char *k) { for (int i = 0; k && FAM[i]; i++) if (!strcmp(FAM[i], k)) return i; return -1; }
 static void set_diff(const char *id, int f, const cJSON *node);
 static void on_set(const char *k) { if (applying || !profiles_on()) return; int f = fam_of(k); if (f >= 0 || travels(k)) serial++;
@@ -69,17 +76,28 @@ cJSON *profsync_bundle(const char *id) {
   Src s; if (!src_open(&s, id)) return NULL;
   cJSON *b = cJSON_CreateObject(); cJSON_AddNumberToObject(b, "v", 1); cJSON *k = cJSON_AddObjectToObject(b, "k");
   for (int i = 0; store_person_key_at(i); i++) { const char *key = store_person_key_at(i); if (!travels(key)) continue;
-    const cJSON *v = src_get(&s, key); if (!cJSON_IsString(v)) continue; const char *by; long long r = rev_get(id, key, &by); cJSON_AddItemToObject(k, key, triple(cJSON_CreateString(v->valuestring), r, by)); }
+    const cJSON *v = src_get(&s, key);
+    if (!cJSON_IsString(v) && !(structured(key) && cJSON_IsObject(v))) continue; const char *by; long long r = rev_get(id, key, &by); cJSON_AddItemToObject(k, key, triple(cJSON_Duplicate(v, 1), r, by)); }
   for (int f = 0; f < NKF; f++) { cJSON *fo = cJSON_AddObjectToObject(b, KF[f].bun); const cJSON *e; int n = 0; size_t pl = strlen(KF[f].pre);
     cJSON_ArrayForEach(e, s.t) if (e->string && !strncmp(e->string, KF[f].pre, pl) && cJSON_IsString(e) && n < SHOW_CAP) { const char *by; long long r = rev_get(id, e->string, &by); cJSON_AddItemToObject(fo, e->string + pl, triple(cJSON_CreateString(e->valuestring), r, by)); n++; } }
   src_close(&s); return b; }
 static int take_triple(const cJSON *a, const cJSON **v, long long *r, const char **by) { if (!cJSON_IsArray(a) || cJSON_GetArraySize(a) < 3) return 0; *v = cJSON_GetArrayItem(a, 0); const cJSON *rr = cJSON_GetArrayItem(a, 1), *bb = cJSON_GetArrayItem(a, 2);
   if (!cJSON_IsNumber(rr) || !cJSON_IsString(bb) || rr->valuedouble < 0) return 0; *r = (long long)rr->valuedouble; *by = bb->valuestring; return 1; }
-/* The guide syncs built-in keys and up to 10,000 numeric category IDs.
-   Keep the existing short limit for every other preference. */
+/* Only the specific structured and long preferences below exceed the short value limit. */
 static int valid_pref(const char *key, const cJSON *value) {
-  if (!cJSON_IsString(value)) return 0;
+  if (structured(key)) return cJSON_IsObject(value) && cJSON_GetArraySize(value) <= 128;
+  if (!cJSON_IsString(value) || fam_of(key) >= 0) return 0;
   const char *s = value->valuestring;
+  if (!strcmp(key, "homeLayout")) {
+    if (!*s) return 1;
+    if (strlen(s) > 128 * 1024) return 0;
+    cJSON *layout = cJSON_Parse(s);
+    int ok = cJSON_IsObject(layout);
+    cJSON_Delete(layout);
+    return ok;
+  }
+  if (!strcmp(key, "prevReadySeen") || !strcmp(key, "tasteListed") || !strcmp(key, "tasteOffered")) return strlen(s) < 8192;
+  if (!strcmp(key, "streamAudio")) return strlen(s) < 1024 && !s[strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789,-")];
   if (strcmp(key, "liveTabOrder")) return strlen(s) < 64;
   return strlen(s) <= 128 * 1024 && !s[strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789,-")];
 }
@@ -92,7 +110,7 @@ static int merge_bundle(const char *id, const cJSON *b, int *mineNewer, int rest
   /* the preferences, one by one */
   cJSON_ArrayForEach(e, k) { const cJSON *v; long long r; const char *by; if (!e->string || !travels(e->string) || !take_triple(e, &v, &r, &by) || !valid_pref(e->string, v)) continue;
     profiles_saw_rev(r); const char *lby; long long lr = rev_get(id, e->string, &lby); const cJSON *cur = src_get(&s, e->string);
-    if (restore || newer(r, by, lr, lby)) { if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, e->string, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, e->string, r, by); }
+    if (restore || newer(r, by, lr, lby) || (!cur && !lr && !r)) { if (!cJSON_Compare(cur, v, 1)) { src_set(&s, e->string, cJSON_Duplicate(v, 1)); ch++; } rev_put(id, e->string, r, by); }
     else if (newer(lr, lby, r, by)) mine = 1; }
   for (int i = 0; store_person_key_at(i); i++) { const char *key = store_person_key_at(i); if (!travels(key)) continue; /* (something here the other side has not) */
     if (cJSON_IsString(src_get(&s, key)) && rev_get(id, key, NULL) > 0 && !cJSON_GetObjectItemCaseSensitive(k, key)) mine = 1; }
@@ -169,6 +187,18 @@ int profsync_take(const cJSON *msg, int *reply) {
   if (reply) *reply = mine; if (ch) fprintf(stderr, "[profsync] taken: %d changed%s\n", ch, mine ? ", ours told back" : ""); return ch; }
 
 /* ---- an extra profile's library ---- */
+cJSON *profsync_library_copy(const char *profile, const char *title, const char *modified) {
+  Src s;
+  if (!profsync_lib_ok(profile) || !src_open(&s, profile)) return NULL;
+  const cJSON *item = cJSON_GetObjectItemCaseSensitive(src_get(&s, "lib"), title);
+  const char *type = ps(item,"type","");
+  cJSON *copy = NULL;
+  if (item && (!strcmp(type,"movie") || !strcmp(type,"series")) &&
+      !strcmp(ps(item,"_id",""), title) && !strcmp(ps(item,"_mtime",""), modified))
+    copy = cJSON_Duplicate(item, 1);
+  src_close(&s);
+  return copy;
+}
 int profsync_lib_ok(const char *id) { const Profile *p = id ? profiles_get(id) : NULL; return p && !p->del && strcmp(id, PROF_MAIN) != 0; }
 static int hidden(const char *id) { extern int profcarry_ours(const char *id); return !id || profcarry_ours(id); } /* (the app's own entries, sealed or from before) */
 cJSON *profsync_plib_meta(const char *id) {
@@ -208,10 +238,33 @@ static double now_s(void) { return (double)time(NULL); }
 static double tomb_keep(int f) { return f == 1 || f == 3 ? 40 * 86400.0 : 400 * 86400.0; } /* (as the lists forget: Upcoming and Trakt's dropped ones soon, the rest after a year) */
 /* the set as an object of entries (twPbDrop, an array of numbers: its numbers as keys) */
 static cJSON *set_obj(const cJSON *node, int f) { cJSON *o = cJSON_CreateObject(); const cJSON *e;
-  if (f == 3) { cJSON_ArrayForEach(e, node) if (cJSON_IsNumber(e)) { char k[32]; snprintf(k, sizeof k, "%.0f", e->valuedouble); if (!cJSON_GetObjectItemCaseSensitive(o, k)) cJSON_AddItemToObject(o, k, cJSON_CreateTrue()); } }
+  if (live_family(f)) {
+    cJSON_ArrayForEach(e, node) {
+      const char *id = ps(e, "id", "");
+      if (*id && strlen(id) < 200 && !cJSON_GetObjectItemCaseSensitive(o, id))
+        cJSON_AddItemToObject(o, id, cJSON_Duplicate(e, 1));
+    }
+  } else if (f == 3) { cJSON_ArrayForEach(e, node) if (cJSON_IsNumber(e)) { char k[32]; snprintf(k, sizeof k, "%.0f", e->valuedouble); if (!cJSON_GetObjectItemCaseSensitive(o, k)) cJSON_AddItemToObject(o, k, cJSON_CreateTrue()); } }
   else if (cJSON_IsObject(node)) cJSON_ArrayForEach(e, node) if (e->string && strlen(e->string) < 200) cJSON_AddItemToObject(o, e->string, cJSON_Duplicate(e, 1));
   return o; }
-static cJSON *set_node(const cJSON *o, int f) { if (f != 3) return cJSON_Duplicate(o, 1); cJSON *a = cJSON_CreateArray(); const cJSON *e; cJSON_ArrayForEach(e, o) cJSON_AddItemToArray(a, cJSON_CreateNumber(atof(e->string))); return a; }
+static cJSON *set_node(const cJSON *o, int f) {
+  if (live_family(f)) {
+    cJSON *a = cJSON_CreateArray();
+    const cJSON *item;
+    cJSON_ArrayForEach(item, o) {
+      double at = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(item, "at"));
+      int i = 0;
+      const cJSON *other;
+      cJSON_ArrayForEach(other, a) {
+        if (at > cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(other, "at"))) break;
+        i++;
+      }
+      if (i < 30) cJSON_InsertItemInArray(a, i, cJSON_Duplicate(item, 1));
+      if (cJSON_GetArraySize(a) > 30) cJSON_DeleteItemFromArray(a, 30);
+    }
+    return a;
+  }
+  if (f != 3) return cJSON_Duplicate(o, 1); cJSON *a = cJSON_CreateArray(); const cJSON *e; cJSON_ArrayForEach(e, o) cJSON_AddItemToArray(a, cJSON_CreateNumber(atof(e->string))); return a; }
 static void rk(char *out, size_t cap, int f, const char *key) { snprintf(out, cap, "%s\t%s", FAM[f], key); }
 static void rev_put4(const char *id, const char *k, long long r, const char *by, unsigned h, double t) {
   cJSON *o = rev_node(id, 1); if (!o) return; cJSON *a = cJSON_CreateArray(); cJSON_AddItemToArray(a, cJSON_CreateNumber((double)r)); cJSON_AddItemToArray(a, cJSON_CreateString(by ? by : "")); cJSON_AddItemToArray(a, cJSON_CreateNumber((double)h));
@@ -238,7 +291,7 @@ cJSON *profsync_set_meta(const char *id) {
   src_close(&s); return m; }
 static int split(const char *k, int *f, const char **key) { const char *t = strchr(k, '\t'); if (!t) return 0; for (int i = 0; FAM[i]; i++) if ((size_t)(t - k) == strlen(FAM[i]) && !strncmp(k, FAM[i], (size_t)(t - k))) { *f = i; *key = t + 1; return strlen(*key) > 0 && strlen(*key) < 200; } return 0; }
 cJSON *profsync_set_items(const char *id, const cJSON *remoteMeta) {
-  Src s; if (!src_open(&s, id)) return NULL; cJSON *objs[8] = { 0 }; for (int f = 0; FAM[f]; f++) objs[f] = set_obj(src_get(&s, FAM[f]), f);
+  Src s; if (!src_open(&s, id)) return NULL; cJSON *objs[NFAM] = { 0 }; for (int f = 0; FAM[f]; f++) objs[f] = set_obj(src_get(&s, FAM[f]), f);
   cJSON *m = NULL, *items = NULL; int n = 0; const cJSON *rv = rev_node(id, 0), *e;
   /* every entry this side knows (the live ones and the tombstones), against the other side's revision */
   for (int pass = 0; pass < 2 && n < SET_STEP; pass++) {
@@ -256,13 +309,23 @@ cJSON *profsync_set_items(const char *id, const cJSON *remoteMeta) {
         cJSON *it = cJSON_CreateArray(); cJSON_AddItemToArray(it, cJSON_CreateString(e->string)); cJSON_AddItemToArray(it, cJSON_CreateNull()); cJSON_AddItemToArray(it, cJSON_CreateNumber((double)r)); cJSON_AddItemToArray(it, cJSON_CreateString(by)); cJSON_AddItemToArray(items, it); n++; } }
   for (int f = 0; FAM[f]; f++) cJSON_Delete(objs[f]); src_close(&s); return m; }
 int profsync_set_take(const char *id, const cJSON *items) {
-  if (!cJSON_IsArray(items)) return 0; Src s; if (!src_open(&s, id)) return 0; cJSON *objs[8] = { 0 }; int dirty[8] = { 0 }, ch = 0; for (int f = 0; FAM[f]; f++) objs[f] = set_obj(src_get(&s, FAM[f]), f);
+  if (!cJSON_IsArray(items)) return 0; Src s; if (!src_open(&s, id)) return 0; cJSON *objs[NFAM] = { 0 }; int dirty[NFAM] = { 0 }, ch = 0; for (int f = 0; FAM[f]; f++) objs[f] = set_obj(src_get(&s, FAM[f]), f);
   const cJSON *it; applying++;
   cJSON_ArrayForEach(it, items) { if (cJSON_GetArraySize(it) < 4) continue; const cJSON *kk = cJSON_GetArrayItem(it, 0), *v = cJSON_GetArrayItem(it, 1), *rr = cJSON_GetArrayItem(it, 2), *bb = cJSON_GetArrayItem(it, 3);
     int f; const char *key; if (!cJSON_IsString(kk) || !cJSON_IsNumber(rr) || !cJSON_IsString(bb) || !split(kk->valuestring, &f, &key)) continue;
     long long r = (long long)rr->valuedouble; profiles_saw_rev(r); long long lr = -1; const char *lb = ""; unsigned lh; rev_get4(id, kk->valuestring, &lr, &lb, &lh);
-    if (!newer(r, bb->valuestring, lr, lb)) continue; char k2[260]; snprintf(k2, sizeof k2, "%s", kk->valuestring);
+    int accept = newer(r, bb->valuestring, lr, lb);
+    if (f == 0 && !cJSON_IsNull(v)) {
+      const cJSON *old = cJSON_GetObjectItemCaseSensitive(objs[f], key);
+      double before = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(old, "at"));
+      double after = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(v, "at"));
+      if (before > after) continue;
+      if (after > before && !accept) { r = profiles_next_rev(); accept = 1; }
+    }
+    if (!accept) continue; char k2[260]; snprintf(k2, sizeof k2, "%s", kk->valuestring);
     if (cJSON_IsNull(v)) { if (cJSON_GetObjectItemCaseSensitive(objs[f], key)) { cJSON_DeleteItemFromObjectCaseSensitive(objs[f], key); dirty[f] = 1; ch++; } rev_put4(id, k2, r, bb->valuestring, 0, now_s()); }
     else { if (f == 3 && !cJSON_IsTrue(v)) continue; unsigned h = hjson(v); const cJSON *cur = cJSON_GetObjectItemCaseSensitive(objs[f], key); if (!cur || hjson(cur) != h) { cJSON_DeleteItemFromObjectCaseSensitive(objs[f], key); cJSON_AddItemToObject(objs[f], key, cJSON_Duplicate(v, 1)); dirty[f] = 1; ch++; } rev_put4(id, k2, r, bb->valuestring, h, 0); } }
   for (int f = 0; FAM[f]; f++) { if (dirty[f]) src_set(&s, FAM[f], set_node(objs[f], f)); cJSON_Delete(objs[f]); }
   applying--; src_close(&s); if (ch) { serial++; fprintf(stderr, "[profsync] %s: %d dismissals and choices taken\n", id, ch); } return ch; }
+
+#include "profile_activity.inc"

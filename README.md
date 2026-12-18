@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.25
+## Download 1.2.26
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.25/tv.stremioorigin.iptv_1.2.25_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.25/Origins-Plus-1.2.25-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.25/Origins-Plus-1.2.25-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.25/Origins-Plus-1.2.25-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/tv.stremioorigin.iptv_1.2.26_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.25/Origins-Plus-1.2.25-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-SHA256.txt)
 
 ## First launch
 
@@ -35,23 +35,25 @@ Cleanup works offline. If Android delays the background job, Origins+ also check
 
 Sign in with the same Stremio account on each device. Once your account has a backup, you can restore it with the other devices off. No approval code or shared Wi-Fi is required.
 
-- **Sync account with the cloud** downloads profiles and supported settings. Android phones and tablets also refresh secondary libraries. They only read profile data from the cloud. Existing TV and Mac background sync continues.
+- **Sync account with the cloud** restores profiles and preferences. With automatic sync enabled, changes made on any signed-in device travel both ways. Each profile keeps its own library, watch progress, Continue Watching dismissals, ratings, Live TV favourites, recent channels, guide order and supported preferences.
+- A dismissed title stays hidden across devices until you watch or mark it again or a newer episode comes out. Open the updated app on a device that still has your dismissals to sync them for the first time.
+- Active devices check for changes about every 30 seconds and on resume. Offline edits can take longer. Each device keeps its own active viewer, downloaded files, playback links, storage paths and local caches.
 - **Sync IPTV** restores the encrypted provider login separately. The app checks the login with the provider before saving it and keeps the device’s channel filter. Removing the local login leaves the backup in place.
 
-On Android phones and tablets, find both actions under **Settings → Account**. At sign-in, **Sync profiles and settings** starts on and **Sync IPTV** starts off. Turning on IPTV requests a single restore. To use either button later, install the update over your existing app and stay signed in.
+On Android phones and tablets, find both actions under **Settings → Account**. At sign-in, **Sync profiles and settings** starts on and **Sync IPTV** starts off. Leave profile sync enabled for two-way updates. If you skipped it, select **Sync account with the cloud** in Settings to turn it on. Turning on IPTV requests a single restore. To use either button later, install the update over your existing app and stay signed in.
 
 On LG, Fire TV, Android TV and Mac, use **Settings → Profiles**. A locked main profile retains its access controls.
 
 Anyone with access to the signed-in Stremio account can recover its backed-up data, including an IPTV login if one was backed up. Protect the account and only sign in on trusted devices. The encrypted backups and separate random factors use private Stremio library records. A Cloudflare service receives a random digest to help unlock each backup. The apps send it no Stremio login, IPTV credentials or profile data. Recovery needs access to both services.
 
-The installers contain no accounts or provider details. These buttons download existing backups. Entering a login in Live TV saves it locally. If your provider changes, the account owner must refresh the encrypted backup before other devices can download the new login.
+The installers contain no accounts or provider details. Profile sync is automatic once enabled. Entering a login in Live TV saves it locally. If your provider changes, the account owner must refresh the encrypted backup before other devices can download the new login.
 
 ## Stream languages
 
 On LG, Android TV, Fire TV and the local Mac build, open **Settings → Playback → Stream languages** to choose from 62 audio languages for movies and series. A fresh installation starts with all languages enabled.
 
 - Press OK or click to tick individual languages. Use **All languages** to clear or select the whole list, Left or Right to page through it, and Back to save. Closing an empty list keeps your previous choices.
-- Selected languages appear first when you reopen the list. Each device keeps its own choices for all profiles.
+- Selected languages appear first when you reopen the list. On supported devices, language selections sync with the current profile.
 - A multilingual stream qualifies when it lists any selected audio language. Enable **Hide unlabelled streams** to exclude streams with no recognised audio label. Results depend on add-on metadata.
 - The filter applies to manual selection, automatic playback, next episodes and resume. Live TV and subtitle settings are unchanged.
 

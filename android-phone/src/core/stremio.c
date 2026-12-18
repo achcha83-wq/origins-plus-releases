@@ -715,7 +715,9 @@ int lib_cw_items(ItemList *out) {
   for (int i = 0; i < ntp; i++) { const TwPlay *t = &tp[i]; double tat = (double)t->at * 1000; int k = -1;
     for (int j = 0; j < n && k < 0; j++) if (!strcmp(p[j].it ? js_str(p[j].it, "_id", "") : p[j].tw->id, t->id)) k = j;
     if (k >= 0) { if (p[k].it && tat > p[k].at + TW_NEWER && !p[k].tw) { p[k].tw = t; p[k].at = tat; p[k].newEp = 0; } continue; } /* (one entry: an older pause of the same title adds nothing) */
-    const cJSON *l = lib_get(t->id); if (l && (lib_last_ms(l) + TW_NEWER >= tat || notify_cw_hidden(l, 0))) continue;
+    const cJSON *hide = cJSON_GetObjectItemCaseSensitive(store_node("cwHide"), t->id);
+    if (hide && t->at <= js_num(hide, "at", 0)) continue;
+    const cJSON *l = lib_get(t->id); if (l && lib_last_ms(l) + TW_NEWER >= tat) continue;
     if (n < cap) { CwPick *c = &p[n++]; c->it = NULL; c->tw = t; c->at = tat; } }
   qsort(p, (size_t)n, sizeof *p, cmp_cw); if (n > 100) n = 100;
   out->items = calloc(n ? n : 1, sizeof(Item)); out->n = n;

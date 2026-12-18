@@ -140,6 +140,11 @@ static void receive_list(const cJSON *rows) {
     sbx_id(name, id);
     pthread_mutex_unlock(&kmu);
     cJSON_AddItemToArray(ids, cJSON_CreateString(id));
+    snprintf(name, sizeof name, "activity:%s", record_id(e));
+    pthread_mutex_lock(&kmu);
+    sbx_id(name, id);
+    pthread_mutex_unlock(&kmu);
+    cJSON_AddItemToArray(ids, cJSON_CreateString(id));
   }
   request_rows(GET_PREFS, ids);
 }
@@ -152,6 +157,8 @@ static void receive_prefs(const cJSON *rows) {
     cJSON *v = carry_unwrap(it, name, sizeof name);
     if (v && !strncmp(name, nm_pref(), len) && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(v, "k")))
       cJSON_AddItemToObject(prefs, name + len, v);
+    else if (v && !strncmp(name, "activity:", 9) && cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(v, "items")))
+      cJSON_AddItemToObject(prefs, name, v);
     else
       cJSON_Delete(v);
   }
@@ -174,6 +181,9 @@ static void receive_prefs(const cJSON *rows) {
   cJSON_ArrayForEach(it, pull.list) if (!removed(it)) {
     const char *id = record_id(it);
     changed += profsync_restore_bundle(id, cJSON_GetObjectItemCaseSensitive(prefs, id));
+    char name[32];
+    snprintf(name, sizeof name, "activity:%s", id);
+    changed += profsync_activity_take(id, cJSON_GetObjectItemCaseSensitive(prefs, name), NULL);
   }
   cJSON_Delete(prefs);
   if (first || changed) {

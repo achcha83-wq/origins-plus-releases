@@ -76,34 +76,53 @@ static cJSON *old_unwrap(const cJSON *item, char *name, size_t cap) {
   snprintf(name, cap, "%s", id->valuestring + 7); return v; }
 
 /* ---- the worker: seals and opens off the drawing thread ---- */
-typedef struct Job { struct Job *next; int write; char key[200]; cJSON *items; } Job; /* write: items [[name, payload|null, iso]...]; read: the account's items */
-typedef struct Res { struct Res *next; char name[200]; cJSON *v; } Res;
+static unsigned epoch = 1;
+static void reset_session(void);
+static void check_session(void);
+static void resend(const char *id);
+typedef struct Job { unsigned epoch; struct Job *next; int write; char key[200]; cJSON *items; } Job; /* write: items [[name, payload|null, iso]...]; read: the account's items */
+typedef struct Res { struct Res *next; unsigned epoch; char name[200]; cJSON *v; } Res;
 static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
 static Job *jobs, **jobsTail = &jobs; static Res *res; static int worker;
 /* nothing is written before the account's own entries were read once (and merged) this session: a start that wrote
    first (offline, or before the library's first answer) put a list holding only this device's main over the
    account's, the other profiles gone from it for every device that comes later. A write the account did not take is
    written again (it was counted as sent and never retried) */
-static int gotOnce, readsPending; static volatile int writeFailed, writeTaken;
-static void on_put(int st, const unsigned char *b, size_t n, void *ud) { (void)b; (void)n; (void)ud; if (st != 200) writeFailed = 1; else writeTaken = 1; } /* (taken: what was written is kept as sent only now, profcarry's tick) */
-static void put(const char *key, cJSON *changes) { if (!key[0] || !cJSON_GetArraySize(changes)) { cJSON_Delete(changes); return; }
+static unsigned library_failed;
+static int gotOnce, readsPending, fetching; static volatile int writeFailed, writeTaken;
+static void library_result(int ok);
+static void on_put(int st, const unsigned char *b, size_t n, void *ud) { (void)n;
+  if (((uintptr_t)ud >> 1) != epoch) return;
+  cJSON *reply = st == 200 && b ? net_json(b) : NULL;
+  int ok = reply && !cJSON_GetObjectItemCaseSensitive(reply, "error");
+  if ((uintptr_t)ud & 1) library_result(ok);
+  else if (!ok) writeFailed = 1;
+  else writeTaken = 1;
+  net_json_free(reply); } /* (taken: what was written is kept as sent only now, profcarry's tick) */
+static void put(const char *key, cJSON *changes, uintptr_t generation) { if (!key[0] || !cJSON_GetArraySize(changes)) { cJSON_Delete(changes); return; }
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", key); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "changes", changes);
-  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, on_put, NULL); free(body); }
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (!body || !net_post_json(STREMIO_API "/api/datastorePut", body, on_put, (void *)generation)) {
+    if (generation & 1) __atomic_store_n(&library_failed, (unsigned)(generation >> 1), __ATOMIC_RELEASE);
+    else writeFailed = 1;
+  }
+  free(body); }
 static void *work(void *u) { (void)u;
   for (;;) { pthread_mutex_lock(&qmu); while (!jobs) pthread_cond_wait(&qcv, &qmu); Job *j = jobs; jobs = j->next; if (!jobs) jobsTail = &jobs; pthread_mutex_unlock(&qmu);
     const cJSON *e;
     if (j->write) { cJSON *ch = cJSON_CreateArray();
       cJSON_ArrayForEach(e, j->items) { const char *nm = cJSON_GetArrayItem(e, 0)->valuestring, *iso = cJSON_GetArrayItem(e, 2)->valuestring; const cJSON *pl = cJSON_GetArrayItem(e, 1);
         cJSON *it = !strncmp(nm, old_prefix(), 7) ? shell(nm, "", iso) /* (an old plain entry: emptied) */ : carry_wrap(nm, cJSON_IsNull(pl) ? NULL : pl, iso); if (it) cJSON_AddItemToArray(ch, it); }
-      CLOG("[carry] %d written\n", cJSON_GetArraySize(ch)); put(j->key, ch); }
+      CLOG("[carry] %d written\n", cJSON_GetArraySize(ch)); if (j->epoch != __atomic_load_n(&epoch, __ATOMIC_ACQUIRE)) cJSON_Delete(ch);
+      else if (cJSON_GetArraySize(ch) != cJSON_GetArraySize(j->items)) { cJSON_Delete(ch); if (j->write == 2) __atomic_store_n(&library_failed, j->epoch, __ATOMIC_RELEASE); else writeFailed = 1; }
+      else put(j->key, ch, ((uintptr_t)j->epoch << 1) | (j->write == 2)); }
     else { cJSON_ArrayForEach(e, j->items) { char nm[200]; cJSON *v = carry_unwrap(e, nm, sizeof nm); if (!v) continue;
-        Res *r = calloc(1, sizeof *r); if (!r) { cJSON_Delete(v); continue; } snprintf(r->name, sizeof r->name, "%s", nm); r->v = v; pthread_mutex_lock(&qmu); r->next = res; res = r; pthread_mutex_unlock(&qmu); }
+        Res *r = calloc(1, sizeof *r); if (!r) { cJSON_Delete(v); continue; } snprintf(r->name, sizeof r->name, "%s", nm); r->v = v; r->epoch = j->epoch; pthread_mutex_lock(&qmu); r->next = res; res = r; pthread_mutex_unlock(&qmu); }
       pthread_mutex_lock(&qmu); readsPending--; pthread_mutex_unlock(&qmu); }
     cJSON_Delete(j->items); free(j); }
   return NULL; }
 static void submit(int write, cJSON *items) {
   if (!cJSON_GetArraySize(items)) { cJSON_Delete(items); return; }
-  Job *j = calloc(1, sizeof *j); if (!j) { cJSON_Delete(items); return; } j->write = write; j->items = items; snprintf(j->key, sizeof j->key, "%s", sb_auth_key() ? sb_auth_key() : "");
+  Job *j = calloc(1, sizeof *j); if (!j) { cJSON_Delete(items); return; } j->epoch = epoch; j->write = write; j->items = items; snprintf(j->key, sizeof j->key, "%s", sb_auth_key() ? sb_auth_key() : "");
   pthread_mutex_lock(&qmu); if (!worker) { pthread_t t; if (!pthread_create(&t, NULL, work, NULL)) { pthread_detach(t); worker = 1; } } *jobsTail = j; jobsTail = &j->next; pthread_cond_signal(&qcv); pthread_mutex_unlock(&qmu); }
 static void add_write(cJSON *w, const char *name, const cJSON *payload, const char *iso) { cJSON *e = cJSON_CreateArray(); cJSON_AddItemToArray(e, cJSON_CreateString(name)); cJSON_AddItemToArray(e, payload ? cJSON_Duplicate(payload, 1) : cJSON_CreateNull()); cJSON_AddItemToArray(e, cJSON_CreateString(iso)); cJSON_AddItemToArray(w, e); }
 
@@ -111,6 +130,7 @@ static void add_write(cJSON *w, const char *name, const cJSON *payload, const ch
 typedef struct { char id[160]; double mt, got; } Seen;
 static Seen *seen; static int nseen, capseen;
 void profcarry_seen(const char *id, double mt) {
+  check_session();
   if (id && !strncmp(id, "opx1", 4)) return;
   if (!profcarry_on() || !id || strlen(id) >= 160) return;
   if (sbx_local() && !strncmp(id, old_prefix(), 7)) return; /* no migration of a different build's data */
@@ -128,52 +148,148 @@ static void take(const char *name, const cJSON *p) {
     if (sbx_local() && !store_root_node("pairedCarrySent")) profsync_pair_local(name + lp, p);
     took += profsync_merge_bundle(name + lp, p, NULL);
   }
+  else if (!strncmp(name, "activity:", 9)) {
+    int missing = 0;
+    took += profsync_activity_take(name + 9, p, &missing);
+    if (missing) resend(name + 9);
+  }
   else if (!strncmp(name, nm_lib(), ll)) { char pid[16]; const char *c = strchr(name + ll, ':'); if (!c || c - (name + ll) >= (int)sizeof pid) return; snprintf(pid, sizeof pid, "%.*s", (int)(c - (name + ll)), name + ll);
     cJSON *a = cJSON_CreateArray(); cJSON_AddItemToArray(a, cJSON_Duplicate(p, 1)); took += profsync_plib_take(pid, a); cJSON_Delete(a); } }
-static void on_get(int st, const unsigned char *b, size_t n, void *ud) { (void)n; (void)ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "result"), *it; took = 0;
+static void on_get(int st, const unsigned char *b, size_t n, void *ud) { (void)n;
+  if ((uintptr_t)ud != epoch) return;
+  fetching = 0;
+  if (!profcarry_on()) { gotOnce = 0; for (int i = 0; i < nseen; i++) seen[i].got = 0; return; }
+  cJSON *j = st == 200 && b ? net_json(b) : NULL; const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "result"), *it; took = 0;
   cJSON *sealed = cJSON_CreateArray();
   cJSON_ArrayForEach(it, r) { const cJSON *id = cJSON_GetObjectItemCaseSensitive(it, "_id"); if (!cJSON_IsString(id)) continue; char nm[200];
     if (!strncmp(id->valuestring, old_prefix(), 7)) { cJSON *v = old_unwrap(it, nm, sizeof nm); /* (from before the seal: merged, then emptied) */
       if (v) { take(nm, v); cJSON_Delete(v); migrate = 1; if (!blank) blank = cJSON_CreateArray(); cJSON_AddItemToArray(blank, cJSON_CreateString(id->valuestring)); } }
     else cJSON_AddItemToArray(sealed, cJSON_Duplicate(it, 1)); }
   if (took) { CLOG("[carry] %d changes from plain entries\n", took); profcarry_applied(); }
-  if (!r) { for (int i = 0; i < nseen; i++) seen[i].got = 0; CLOG("[carry] the account's entries could not be read: asked again at the next sync\n"); cJSON_Delete(sealed); net_json_free(j); return; } /* (not read: nothing written over them yet) */
-  if (cJSON_GetArraySize(sealed)) { pthread_mutex_lock(&qmu); readsPending++; pthread_mutex_unlock(&qmu); } gotOnce = 1; submit(0, sealed); net_json_free(j); }
+  if (!cJSON_IsArray(r)) { gotOnce = 0; for (int i = 0; i < nseen; i++) seen[i].got = 0; CLOG("[carry] the account's entries could not be read: asked again at the next sync\n"); cJSON_Delete(sealed); net_json_free(j); return; } /* (not read: nothing written over them yet) */
+  if (cJSON_GetArraySize(sealed)) { pthread_mutex_lock(&qmu); readsPending++; pthread_mutex_unlock(&qmu); } submit(0, sealed); net_json_free(j);
+  /* Drain every batch before writing. The list can be in the last one. */
+  profcarry_fetch(); }
 void profcarry_fetch(void) {
-  if (!profcarry_on() || !sb_auth_key()) return; cJSON *ids = cJSON_CreateArray(); int n = 0;
+  check_session();
+  if (fetching || !profcarry_on() || !sb_auth_key()) return; cJSON *ids = cJSON_CreateArray(); int n = 0;
   for (int i = 0; i < nseen; i++) if (seen[i].mt > seen[i].got) { cJSON_AddItemToArray(ids, cJSON_CreateString(seen[i].id)); seen[i].got = seen[i].mt; if (++n == 100) break; }
   if (!n) { gotOnce = 1; cJSON_Delete(ids); return; } /* (read already, or none there: writing may start) */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "ids", ids); cJSON_AddBoolToObject(o, "all", 0);
-  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastoreGet", body, on_get, NULL); free(body); }
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); fetching = 1;
+  if (!body || !net_post_json(STREMIO_API "/api/datastoreGet", body, on_get, (void *)(uintptr_t)epoch))
+    on_get(0, NULL, 0, (void *)(uintptr_t)epoch);
+  free(body); }
 
 /* ---- writing ---- */
 static unsigned fnv(const char *s) { unsigned h = 2166136261u; for (; s && *s; s++) h = (h ^ (unsigned char)*s) * 16777619u; return h; }
 typedef struct { char id[16]; unsigned h; } Sent;
-static Sent sent[24]; static int nsent; static unsigned listSent; static Uint32 changedAt; static unsigned seenKey; static int pending = 1;
+static Sent sent[40]; static int nsent; static unsigned listSent; static Uint32 changedAt; static unsigned seenKey; static int pending = 1;
 /* what was last written, kept in the device's own store (root, not a person's) with the account it was for: a start
    with nothing changed writes nothing (else every start rewrote every entry, freshly sealed, and every device fetched
    them all again) */
 static void sent_load(void) { const cJSON *n = store_root_node(sbx_local() ? "pairedCarrySent" : "carrySent"), *u = cJSON_GetObjectItemCaseSensitive(n, "u"), *l = cJSON_GetObjectItemCaseSensitive(n, "l"), *m = cJSON_GetObjectItemCaseSensitive(n, "s"), *e;
   const char *me = sb_user_id(); if (!cJSON_IsString(u) || !me || strcmp(u->valuestring, me)) return; /* (another account's: written again) */
   if (cJSON_IsNumber(l)) listSent = (unsigned)l->valuedouble;
-  cJSON_ArrayForEach(e, m) if (cJSON_IsNumber(e) && nsent < 24 && strlen(e->string) < sizeof sent[0].id) { snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", e->string); sent[nsent++].h = (unsigned)e->valuedouble; } }
+  cJSON_ArrayForEach(e, m) if (cJSON_IsNumber(e) && nsent < 40 && strlen(e->string) < sizeof sent[0].id) { snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", e->string); sent[nsent++].h = (unsigned)e->valuedouble; } }
 static void sent_save(void) { const char *me = sb_user_id(); if (!me) return; cJSON *n = cJSON_CreateObject(), *m = cJSON_CreateObject(); cJSON_AddStringToObject(n, "u", me); cJSON_AddNumberToObject(n, "l", listSent);
   for (int i = 0; i < nsent; i++) cJSON_AddNumberToObject(m, sent[i].id, sent[i].h); cJSON_AddItemToObject(n, "s", m); store_root_set_node(sbx_local() ? "pairedCarrySent" : "carrySent", n); }
-static unsigned *slot(const char *id) { for (int i = 0; i < nsent; i++) if (!strcmp(sent[i].id, id)) return &sent[i].h; if (nsent == 24) return NULL; snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", id); sent[nsent].h = 0; return &sent[nsent++].h; }
+static unsigned *slot(const char *id) { for (int i = 0; i < nsent; i++) if (!strcmp(sent[i].id, id)) return &sent[i].h; if (nsent == 40) return NULL; snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", id); sent[nsent].h = 0; return &sent[nsent++].h; }
+/* Keep only IDs and modification dates pending on disk. Read the actual
+   title from its profile after the first cloud merge. A failed upload or
+   application restart leaves the marker in place for the next attempt. */
+static cJSON *library_attempt;
+static Uint32 library_retry;
+static cJSON *pending_library(int create) {
+  cJSON *p = store_root_node("profiles");
+  cJSON *map = cJSON_GetObjectItemCaseSensitive(p, "pendingLib");
+  if (p && create && !map) map = cJSON_AddObjectToObject(p, "pendingLib");
+  return map;
+}
+static void library_result(int ok) {
+  if (ok) {
+    cJSON *map = pending_library(0);
+    const cJSON *e;
+    cJSON_ArrayForEach(e, library_attempt) {
+      const cJSON *cur = cJSON_GetObjectItemCaseSensitive(map, e->string);
+      if (cJSON_Compare(cur, e, 1)) cJSON_DeleteItemFromObjectCaseSensitive(map, e->string);
+    }
+    store_root_set_node("profiles", store_root_node("profiles"));
+  }
+  cJSON_Delete(library_attempt);
+  library_attempt = NULL;
+  library_retry = ok ? 0 : SDL_GetTicks() + 60000;
+}
+static void library_flush(void) {
+  if (library_attempt || (library_retry && (int32_t)(SDL_GetTicks() - library_retry) < 0)) return;
+  cJSON *map = pending_library(0);
+  if (!map || !map->child) return;
+  cJSON *changes = cJSON_CreateArray();
+  library_attempt = cJSON_CreateObject();
+  char iso[40];
+  iso_now(iso, sizeof iso);
+  const cJSON *e;
+  cJSON_ArrayForEach(e, map) {
+    if (cJSON_GetArraySize(changes) >= 20) break;
+    const char *sep = strchr(e->string, ':');
+    if (!sep || sep - e->string > 10 || !cJSON_IsString(e)) continue;
+    char profile[12], name[200];
+    snprintf(profile, sizeof profile, "%.*s", (int)(sep - e->string), e->string);
+    cJSON *item = profsync_library_copy(profile, sep + 1, e->valuestring);
+    cJSON_AddItemToObject(library_attempt, e->string, cJSON_Duplicate(e, 1));
+    if (!item) continue; /* The profile was removed or a newer edit won. */
+    snprintf(name, sizeof name, "%s%s", nm_lib(), e->string);
+    add_write(changes, name, item, iso);
+    cJSON_Delete(item);
+  }
+  if (changes->child) submit(2, changes);
+  else { cJSON_Delete(changes); library_result(1); }
+}
+
+static char session[96];
+static void reset_session(void) {
+  __atomic_add_fetch(&epoch, 1, __ATOMIC_RELEASE);
+  cJSON_Delete(library_attempt); library_attempt = NULL; library_retry = 0;
+  nseen = fetching = gotOnce = writeFailed = writeTaken = migrate = 0;
+  cJSON_Delete(blank); blank = NULL;
+  listSent = seenKey = nsent = 0;
+  pending = 1;
+  session[0] = 0;
+}
+static void check_session(void) {
+  const char *me = sb_signed_in() ? sb_user_id() : NULL;
+  if (!me) me = "";
+  if (!strcmp(me, session)) return;
+  reset_session();
+  snprintf(session, sizeof session, "%s", me);
+  if (*session && profcarry_on()) sent_load();
+}
+static void resend(const char *id) {
+  char k[16];
+  snprintf(k, sizeof k, "@%.10s", id);
+  unsigned *h = slot(k);
+  if (h) *h = 0;
+  pending = 1;
+}
 void profcarry_tick(void) {
+#ifdef SB_PHONE
+  select_account(-1);
+#endif
+  check_session();
   /* the opened entries, merged here (the store is the main thread's) */
-  { pthread_mutex_lock(&qmu);
+  { int active = profcarry_on();
+    pthread_mutex_lock(&qmu);
     /* Wait for the worker to open the complete response before merging it. */
-    Res *r = readsPending ? NULL : res;
+    Res *r = readsPending || fetching || !active ? NULL : res;
     if (r) res = NULL;
     pthread_mutex_unlock(&qmu);
     int t = 0;
     /* The service can return preferences and library items before their
        profiles. Always merge the list first, including on a fresh install. */
-    if (r && profcarry_on()) {
+    if (r && active) {
       for (int first = 1; first >= 0; first--) {
         for (Res *p = r; p; p = p->next) {
-          if ((!strcmp(p->name, nm_list())) != first) continue;
+          if (p->epoch != epoch || (!strcmp(p->name, nm_list())) != first) continue;
           took = 0; take(p->name, p->v); t += took;
         }
       }
@@ -181,17 +297,18 @@ void profcarry_tick(void) {
     while (r) { Res *nx = r->next; cJSON_Delete(r->v); free(r); r = nx; }
     if (t) { CLOG("[carry] %d changes\n", t); profcarry_applied(); } }
   if (!profcarry_on() || !profiles_on() || !sb_signed_in()) return;
-  { static char who[64]; const char *me = sb_user_id(); if (me && strcmp(who, me)) { snprintf(who, sizeof who, "%s", me); listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; gotOnce = 0; sent_load(); } } /* (this account's record, again when the account changes) */
   if (migrate) { migrate = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; changedAt = SDL_GetTicks() - 3000; } /* (entries from before the seal were read: all of it written sealed now) */
   { static Uint32 retryAt; if (writeFailed) { writeFailed = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; sent_save(); retryAt = SDL_GetTicks() + 60000; CLOG("[carry] the account did not take a write: written again in a minute\n"); }
     if (retryAt && SDL_GetTicks() < retryAt) return; retryAt = 0; } /* (offline: once a minute, not every few seconds) */
   if (writeTaken) { writeTaken = 0; sent_save(); } /* (the account took a write: what was sent is kept for the next start) */
-  { pthread_mutex_lock(&qmu); int wait = !gotOnce || readsPending > 0 || res != NULL; pthread_mutex_unlock(&qmu); if (wait) return; } /* (the account's entries read and merged first) */
+  { pthread_mutex_lock(&qmu); int wait = !gotOnce || fetching || readsPending > 0 || res != NULL; pthread_mutex_unlock(&qmu); if (wait) return; } /* (the account's entries read and merged first) */
+  if (__atomic_exchange_n(&library_failed, 0, __ATOMIC_ACQUIRE) == epoch) library_result(0);
+  library_flush();
   /* nothing is built until something changed (a person's value, the list): building the message reads the other
      profiles' files, never done on a timer (it stuttered the pages once a second on the TV) */
   Uint32 now = SDL_GetTicks(); unsigned key = profsync_serial() * 2654435761u ^ profiles_list_hash();
-  if (key != seenKey) { seenKey = key; changedAt = now; pending = 1; return; } /* (changing: 3 s of quiet first) */
-  if (!pending || now - changedAt < 3000) return; pending = 0;
+  if (key != seenKey) { seenKey = key; changedAt = now; pending = 1; return; } /* (changing: allow edits to settle) */
+  if (!pending || now - changedAt < 1000) return; pending = 0;
   cJSON *m = profsync_message(); if (!m) return;
   if (sbx_local()) profsync_filter_paired(m);
   char iso[40]; iso_now(iso, sizeof iso); cJSON *w = cJSON_CreateArray();
@@ -199,8 +316,26 @@ void profcarry_tick(void) {
     if (lh != listSent) { listSent = lh; add_write(w, nm_list(), pl, iso); } cJSON_Delete(pl); }
   const cJSON *pr = cJSON_GetObjectItemCaseSensitive(m, "prefs"), *b; char nm[64];
   cJSON_ArrayForEach(b, pr) { char *y = cJSON_PrintUnformatted(b); unsigned bh = fnv(y); free(y); unsigned *s = slot(b->string); if (!s || *s == bh) continue; *s = bh; snprintf(nm, sizeof nm, "%s%s", nm_pref(), b->string); add_write(w, nm, b, iso); }
+  cJSON_ArrayForEach(b, pr) {
+    cJSON *activity = profsync_activity(b->string);
+    if (!activity) continue;
+    char key[16];
+    snprintf(key, sizeof key, "@%.10s", b->string);
+    char *y = cJSON_PrintUnformatted(activity);
+    unsigned h = fnv(y), *prior = slot(key);
+    free(y);
+    if (prior && *prior != h) {
+      *prior = h;
+      snprintf(nm, sizeof nm, "activity:%s", b->string);
+      add_write(w, nm, activity, iso);
+    }
+    cJSON_Delete(activity);
+  }
   { cJSON *all = profiles_list_json(), *r; cJSON_ArrayForEach(r, all) { const cJSON *d = cJSON_GetObjectItemCaseSensitive(r, "del"), *rid = cJSON_GetObjectItemCaseSensitive(r, "id"); if (!d || !cJSON_IsString(rid)) continue;
-      unsigned *s = slot(rid->valuestring); if (!s || *s == 1) continue; *s = 1; snprintf(nm, sizeof nm, "%s%s", nm_pref(), rid->valuestring); add_write(w, nm, NULL, iso); } cJSON_Delete(all); } /* (deleted: written again empty) */
+      unsigned *s = slot(rid->valuestring); if (!s || *s == 1) continue; *s = 1; snprintf(nm, sizeof nm, "%s%s", nm_pref(), rid->valuestring); add_write(w, nm, NULL, iso);
+      snprintf(nm, sizeof nm, "activity:%s", rid->valuestring);
+      add_write(w, nm, NULL, iso);
+    } cJSON_Delete(all); } /* (deleted: written again empty) */
   if (blank) { const cJSON *e; cJSON_ArrayForEach(e, blank) add_write(w, e->valuestring, NULL, iso); cJSON_Delete(blank); blank = NULL; } /* (the old plain ones, emptied) */
   /* (what this device last wrote is kept for its next start once the account has taken it: a process ended before that
      writes it again at the next start, never counts it as sent) */
@@ -208,7 +343,11 @@ void profcarry_tick(void) {
 /* an extra profile's library item changed: sent as main's would be (the library already sends at most once a minute a
    title, and at a pause, the close and the end: core/stremio.c lib_set_progress), sealed */
 void profcarry_lib_changed(const cJSON *item) {
-  if (!profcarry_on() || !store_person_on()) return;
+  if (!store_person_on() || !sb_signed_in()) return;
+#ifdef SB_PHONE
+  if (!profcloud_auto()) return;
+#endif
+  if (!profcarry_on() && !profcloud_paired()) return;
   const cJSON *tid = cJSON_GetObjectItemCaseSensitive(item, "_id");
   if (!cJSON_IsString(tid) || sb_hidden_id(tid->valuestring) || strlen(tid->valuestring) >= 100) return;
   if (sbx_local()) {
@@ -216,5 +355,13 @@ void profcarry_lib_changed(const cJSON *item) {
     if (!type || (strcmp(type, "movie") && strcmp(type, "series")) ||
         !strncmp(tid->valuestring, "xc:", 3) || strstr(tid->valuestring, "://")) return;
   }
-  char nm[200], iso[40]; snprintf(nm, sizeof nm, "%s%s:%s", nm_lib(), profiles_active(), tid->valuestring); iso_now(iso, sizeof iso);
-  cJSON *w = cJSON_CreateArray(); add_write(w, nm, item, iso); submit(1, w); }
+  const char *modified = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item, "_mtime"));
+  if (!modified || !*modified) return;
+  char key[140];
+  snprintf(key, sizeof key, "%s:%s", profiles_active(), tid->valuestring);
+  cJSON *map = pending_library(1);
+  if (!map) return;
+  cJSON_DeleteItemFromObjectCaseSensitive(map, key);
+  cJSON_AddStringToObject(map, key, modified);
+  store_root_set_node("profiles", store_root_node("profiles"));
+}
