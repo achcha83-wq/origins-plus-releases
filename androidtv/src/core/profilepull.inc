@@ -178,12 +178,21 @@ static void receive_prefs(const cJSON *rows) {
   }
   pull.candidate = 0;
   int changed = profiles_restore(pull.list);
+  remember_list(pull.list);
   cJSON_ArrayForEach(it, pull.list) if (!removed(it)) {
     const char *id = record_id(it);
+    remember_row(id, cJSON_GetObjectItemCaseSensitive(prefs, id));
     changed += profsync_restore_bundle(id, cJSON_GetObjectItemCaseSensitive(prefs, id));
     char name[32];
     snprintf(name, sizeof name, "activity:%s", id);
-    changed += profsync_activity_take(id, cJSON_GetObjectItemCaseSensitive(prefs, name), NULL);
+    const cJSON *activity = cJSON_GetObjectItemCaseSensitive(prefs, name);
+    int missing = 0;
+    changed += profsync_activity_take(id, activity, &missing);
+    if (missing) resend(id);
+    else {
+      snprintf(name, sizeof name, "@%.10s", id);
+      remember_row(name, activity);
+    }
   }
   cJSON_Delete(prefs);
   if (first || changed) {

@@ -186,7 +186,14 @@ static void test_sync(void) {
 }
 /* the carrier (core/profcarry.c, part 6): off sends nothing; on, the list and each bundle written as hidden entries */
 static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER; static volatile int posts; static char lastBody[60000]; static NetCb getCb; static void *getUd;
-unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) { pthread_mutex_lock(&pmu); posts++; snprintf(lastBody, sizeof lastBody, "%s", json); if (strstr(url, "datastoreGet")) { getCb = cb; getUd = ud; } pthread_mutex_unlock(&pmu); return 1; }
+unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) { pthread_mutex_lock(&pmu); posts++; snprintf(lastBody, sizeof lastBody, "%s", json); if (strstr(url, "datastoreGet")) { getCb = cb; getUd = ud; } pthread_mutex_unlock(&pmu);
+#ifndef ORIGINS_ACTIVITY_TEST
+  /* Complete the request so a following edit can leave the queue. */
+  if (cb && strstr(url, "datastorePut"))
+    cb(200, (const unsigned char *)"{\"result\":true}", 15, ud);
+#endif
+  return 1;
+}
 struct cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
 void net_json_free(struct cJSON *j) { cJSON_Delete(j); }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }

@@ -44,6 +44,7 @@ void sb_profiles_init(void);   /* once, before the account is entered: what a sw
 int  sb_hidden_id(const char *id);   /* the app's own entries in the account (sealed, or plain from before): never a title in any list */
 void sb_sync_addons(void (*cb)(int changed, void *ud), void *ud); /* changed: 1 the list changed, 0 the same, -1 the account didn't answer, -2 signed out */
 void sb_addon_sync_counts(int *added, int *removed); /* the last sync's addons in and out */
+void sb_library_flush(void);           /* pending local list and playback edits only */
 void sb_pull_library(void (*cb)(int changed, void *ud), void *ud);
 void sb_sync_soon(int force);          /* pull if the last one was a while ago (core/sync.c: boards rebuild when it changed) */
 unsigned sb_lib_sync_age(void);        /* ms since the last library pull began (huge when none yet) */

@@ -23,6 +23,8 @@
 #include <zlib.h>
 #include <SDL2/SDL.h>
 
+#include "change_stamp.h"
+static void main_edits_reset(void);
 static unsigned libVer = 1;
 static Uint32 libSyncT; static int libSyncing;
 
@@ -102,7 +104,7 @@ void sb_logout(void) {
   sb_forget_local();
 }
 static unsigned adGen; static int adGenOk; /* (see addon_gen) */
-void sb_forget_local(void) { xc_disconnect(); profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); store_flush(); lib_invalidate(); adGenOk = 0; }
+void sb_forget_local(void) { main_edits_reset(); xc_disconnect(); profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); store_flush(); lib_invalidate(); adGenOk = 0; }
 /* addons */
 cJSON *sb_addons(void) { cJSON *a = store_node("addons"); return cJSON_IsArray(a) ? a : NULL; }
 /* a number for the addons as they are set up now (their addresses, which carry their configuration): the title
@@ -604,16 +606,12 @@ void lib_invalidate(void) { libVer++; }
 static void on_person(void) { scrobble_reload(); tw_reload(); traktrows_forget(); libVer++; notify_refresh(); }
 void sb_profiles_init(void) { profiles_on_switch(on_person); profsync_init(); }
 unsigned lib_version(void) { return libVer; }
-static void push_raw(cJSON *it) { /* to the account's library (callers say it is the real one) */
-  const char *ak = sb_auth_key(); if (!ak) return;
-  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON *ch = cJSON_CreateArray(); cJSON_AddItemToArray(ch, cJSON_Duplicate(it, 1)); cJSON_AddItemToObject(o, "changes", ch);
-  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL); free(body);
-}
+#include "library_changes.inc"
 static void push_item(cJSON *it) { if (store_person_on()) { profcarry_lib_changed(it); return; } /* an extra profile's library is its own: nothing of it reaches the account's (profiles rule 2) */ push_raw(it); }
 /* an item of the real library (the root's lib, whoever is in use): kept and sent */
-static void root_save(cJSON *it) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; push_raw(it); }
+static void root_save(cJSON *it) { char iso[40]; change_stamp(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; push_raw(it); }
 int sb_hidden_id(const char *id) { extern int profcarry_ours(const char *id); return id && profcarry_ours(id); } /* the app's own hidden entries in the account's library (profiles, part 6): never a title in any list */
-static void lib_store(cJSON *it, int push) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; store_set_node("lib", store_node("lib")); if (push) push_item(it); }
+static void lib_store(cJSON *it, int push) { char iso[40]; change_stamp(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; store_set_node("lib", store_node("lib")); if (push) push_item(it); }
 void lib_save(cJSON *it) { lib_store(it, 1); }
 static void set_str(cJSON *o, const char *k, const char *v) { cJSON *n = cJSON_CreateString(v ? v : ""); if (!n) return; cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddItemToObject(o, k, n); } /* (the new copy first: v may be the old value's own text, freed by the delete. From taljeri's #121) */
 static void set_bool(cJSON *o, const char *k, int v) { cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddBoolToObject(o, k, v); }
@@ -985,7 +983,11 @@ typedef struct { void (*cb)(int, void *); void *ud; int changed; char (*ids)[SB_
 static void pull_next(PullReq *r);
 static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
   PullReq *r = ud; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *items = js_arr(j, "result"), *it;
-  if (items) cJSON_ArrayForEach(it, items) { const char *id = js_str(it, "_id", NULL); if (id && !sb_hidden_id(id) && !(!strcmp(js_str(it, "type", ""), "other") && js_bool(it, "removed", 0) && !js_bool(it, "temp", 0))) { cJSON_DeleteItemFromObjectCaseSensitive(root_lib(), id); /* (another app\'s hidden entry, or ours under another account: never kept) */ cJSON_AddItemToObject(root_lib(), id, cJSON_Duplicate(it, 1)); r->changed = 1; } }
+  if (items) cJSON_ArrayForEach(it, items) { const char *id = js_str(it, "_id", NULL); const cJSON *local = id ? cJSON_GetObjectItemCaseSensitive(root_lib(), id) : NULL;
+    /* The user may have edited this title after the metadata request. */
+    if (local && tms(cJSON_GetObjectItemCaseSensitive(local, "_mtime")) >=
+                 tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"))) continue;
+    if (id && !sb_hidden_id(id) && !(!strcmp(js_str(it, "type", ""), "other") && js_bool(it, "removed", 0) && !js_bool(it, "temp", 0))) { cJSON_DeleteItemFromObjectCaseSensitive(root_lib(), id); /* (another app\'s hidden entry, or ours under another account: never kept) */ cJSON_AddItemToObject(root_lib(), id, cJSON_Duplicate(it, 1)); r->changed = 1; } }
   net_json_free(j); pull_next(r);
 }
 static void pull_next(PullReq *r) {
@@ -993,7 +995,11 @@ static void pull_next(PullReq *r) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON *ids = cJSON_CreateArray();
   for (int k = 0; k < 100 && r->at < r->nwant; k++, r->at++) cJSON_AddItemToArray(ids, cJSON_CreateString(r->ids[r->at]));
   cJSON_AddItemToObject(o, "ids", ids); cJSON_AddBoolToObject(o, "all", 0); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  net_post_json(STREMIO_API "/api/datastoreGet", body, on_pull_get, r); free(body);
+  if (!body || !net_post_json(STREMIO_API "/api/datastoreGet", body, on_pull_get, r)) {
+    r->at = r->nwant;
+    on_pull_get(0, NULL, 0, r);
+  }
+  free(body);
 }
 typedef struct { char id[SB_ID]; double mt; } Want; /* a title the account has newer, and when it changed there */
 static int want_newer(const void *a, const void *b) { double x = ((const Want *)a)->mt, y = ((const Want *)b)->mt; return x < y ? 1 : x > y ? -1 : 0; }
@@ -1007,11 +1013,12 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON_ArrayForEach(row, rows) { if (!cJSON_IsArray(row) || cJSON_GetArraySize(row) < 2) continue; const char *id = cJSON_GetArrayItem(row, 0)->valuestring; double mt = tms(cJSON_GetArrayItem(row, 1)); if (!id || sb_hidden_id(id)) { profcarry_seen(id, mt); continue; } /* (the app's hidden entries: never taken into the library; the carrier, when on, reads them) */
     cJSON_AddNumberToObject(remote, id, mt); cJSON *loc = cJSON_GetObjectItemCaseSensitive(lib, id);
     if ((!loc || tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime")) < mt) && nw < nrows) { copy_str(wants[nw].id, sizeof wants[nw].id, id); wants[nw].mt = mt; nw++; } }
-  /* what we have newer than the account (or it never saw) */
+  /* Pending UI edits use the acknowledged queue, never both paths. */
+  const cJSON *edits = main_edits(0);
   cJSON *push = cJSON_CreateArray(); int np = 0, npAll = 0; const cJSON *it; /* sent 100 to a request, all of them (it stopped at the first 100) */
   cJSON_ArrayForEach(it, lib) { const char *id = js_str(it, "_id", NULL); if (!id || sb_hidden_id(id) || !strcmp(js_str(it, "type", ""), "other")) continue; const cJSON *rm = cJSON_GetObjectItemCaseSensitive(remote, id);
     int go = rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->valuedouble : (!js_bool(it, "removed", 0) || js_bool(it, "temp", 0));
-    if (go) { cJSON_AddItemToArray(push, cJSON_Duplicate(it, 1)); np++; npAll++; }
+    if (go && !cJSON_GetObjectItemCaseSensitive(edits, id)) { cJSON_AddItemToArray(push, cJSON_Duplicate(it, 1)); np++; npAll++; }
     if (np == 100) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "changes", push); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL); free(body); push = cJSON_CreateArray(); np = 0; } }
   if (np) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "changes", push); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL); free(body); push = cJSON_CreateArray(); np = 0; } /* the last batch, after the loop: a skipped last entry (type other, an origin: one) left up to 99 unsent (found by the phone session) */
   cJSON_Delete(push);
@@ -1025,8 +1032,11 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
 void sb_pull_library(void (*cb)(int, void *), void *ud) {
   const char *ak = sb_auth_key(); if (!ak || libSyncing) { if (cb) cb(0, ud); return; }
   libSyncing = 1; libSyncT = SDL_GetTicks();
+  if (main_edits(0)) { main_dirty = 1; main_retry = 0; }
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r); free(body);
+  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; if (!body || !net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r))
+    on_pull_meta(0, NULL, 0, r);
+  free(body);
 }
 
 /* ---- streams ------------------------------------------------------------------------------- */

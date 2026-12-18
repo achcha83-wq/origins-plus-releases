@@ -1,6 +1,5 @@
-/* Keeping this TV in step with the account: the library and the addon list a moment after start, the
-   library again when the app comes back to the front and every few minutes while the remote rests, and the
-   board on screen rebuilt in place whenever something changed. */
+/* Reads on sign-in, startup, foreground return and explicit requests.
+   Local edits drive uploads. Leaving the app open never schedules a poll. */
 #ifndef SB_SYNC_H
 #define SB_SYNC_H
 void sync_init(void);   /* at start, before the first screen */

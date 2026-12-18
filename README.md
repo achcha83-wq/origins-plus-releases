@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.26
+## Download 1.2.27
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/tv.stremioorigin.iptv_1.2.26_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.27/tv.stremioorigin.iptv_1.2.27_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.27/Origins-Plus-1.2.27-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.27/Origins-Plus-1.2.27-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.27/Origins-Plus-1.2.27-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.26/Origins-Plus-1.2.26-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.27/Origins-Plus-1.2.27-SHA256.txt)
 
 ## First launch
 
@@ -37,7 +37,7 @@ Sign in with the same Stremio account on each device. Once your account has a ba
 
 - **Sync account with the cloud** restores profiles and preferences. With automatic sync enabled, changes made on any signed-in device travel both ways. Each profile keeps its own library, watch progress, Continue Watching dismissals, ratings, Live TV favourites, recent channels, guide order and supported preferences.
 - A dismissed title stays hidden across devices until you watch or mark it again or a newer episode comes out. Open the updated app on a device that still has your dismissals to sync them for the first time.
-- Active devices check for changes about every 30 seconds and on resume. Offline edits can take longer. Each device keeps its own active viewer, downloaded files, playback links, storage paths and local caches.
+- Edits trigger uploads. Rapid edits are grouped together. There is no periodic profile check while the app is open. Other devices catch up on sign-in, launch, resume or manual sync. A screen left open may show older information until then. Offline edits can take longer. Each device keeps its own active viewer, downloaded files, playback links, storage paths and local caches.
 - **Sync IPTV** restores the encrypted provider login separately. The app checks the login with the provider before saving it and keeps the device’s channel filter. Removing the local login leaves the backup in place.
 
 On Android phones and tablets, find both actions under **Settings → Account**. At sign-in, **Sync profiles and settings** starts on and **Sync IPTV** starts off. Leave profile sync enabled for two-way updates. If you skipped it, select **Sync account with the cloud** in Settings to turn it on. Turning on IPTV requests a single restore. To use either button later, install the update over your existing app and stay signed in.

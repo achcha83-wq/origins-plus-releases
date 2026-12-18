@@ -49,7 +49,7 @@ int profcarry_ours(const char *id) {
   if (!id) return 0; if (!strncmp(id, "opx1", 4) && strlen(id) == 24) return 1; if (!strncmp(id, old_prefix(), 7)) return 1;
   if (!sbx_on() || strlen(id) != 24 || !keys_for_account()) return 0;
   pthread_mutex_lock(&kmu); int r = sbx_is_ours(id); pthread_mutex_unlock(&kmu); return r; }
-static void iso_now(char *o, size_t cap) { time_t t = time(NULL); struct tm tm; gmtime_r(&t, &tm); strftime(o, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm); }
+#include "change_stamp.h"
 
 /* ---- the codec: a complete library item around the sealed text ---- */
 static cJSON *shell(const char *id, const char *text, const char *iso) {
@@ -89,6 +89,10 @@ static Job *jobs, **jobsTail = &jobs; static Res *res; static int worker;
    account's, the other profiles gone from it for every device that comes later. A write the account did not take is
    written again (it was counted as sent and never retried) */
 static unsigned library_failed;
+static Uint32 lastRead, readRetry, retryAt;
+static int editWaiting, writing;
+static void remember_row(const char *id, const cJSON *row);
+static void remember_list(const cJSON *list);
 static int gotOnce, readsPending, fetching; static volatile int writeFailed, writeTaken;
 static void library_result(int ok);
 static void on_put(int st, const unsigned char *b, size_t n, void *ud) { (void)n;
@@ -122,7 +126,14 @@ static void *work(void *u) { (void)u;
   return NULL; }
 static void submit(int write, cJSON *items) {
   if (!cJSON_GetArraySize(items)) { cJSON_Delete(items); return; }
-  Job *j = calloc(1, sizeof *j); if (!j) { cJSON_Delete(items); return; } j->epoch = epoch; j->write = write; j->items = items; snprintf(j->key, sizeof j->key, "%s", sb_auth_key() ? sb_auth_key() : "");
+  Job *j = calloc(1, sizeof *j);
+  if (!j) {
+    if (write == 1) writeFailed = 1;
+    else if (write == 2) library_result(0);
+    else { pthread_mutex_lock(&qmu); readsPending--; pthread_mutex_unlock(&qmu); gotOnce = 0; }
+    cJSON_Delete(items);
+    return;
+  } j->epoch = epoch; j->write = write; j->items = items; snprintf(j->key, sizeof j->key, "%s", sb_auth_key() ? sb_auth_key() : "");
   pthread_mutex_lock(&qmu); if (!worker) { pthread_t t; if (!pthread_create(&t, NULL, work, NULL)) { pthread_detach(t); worker = 1; } } *jobsTail = j; jobsTail = &j->next; pthread_cond_signal(&qcv); pthread_mutex_unlock(&qmu); }
 static void add_write(cJSON *w, const char *name, const cJSON *payload, const char *iso) { cJSON *e = cJSON_CreateArray(); cJSON_AddItemToArray(e, cJSON_CreateString(name)); cJSON_AddItemToArray(e, payload ? cJSON_Duplicate(payload, 1) : cJSON_CreateNull()); cJSON_AddItemToArray(e, cJSON_CreateString(iso)); cJSON_AddItemToArray(w, e); }
 
@@ -143,12 +154,24 @@ __attribute__((weak)) void profcarry_applied(void) {}
 static int took, migrate; static cJSON *blank; /* migrate: old plain entries were read: everything written sealed again, and they emptied */
 static void take(const char *name, const cJSON *p) {
   size_t lp = strlen(nm_pref()), ll = strlen(nm_lib());
-  if (!strcmp(name, nm_list())) took += profiles_merge(cJSON_GetObjectItemCaseSensitive(p, "list"));
-  else if (!strncmp(name, nm_pref(), lp)) took += profsync_merge_bundle(name + lp, p, NULL);
+  if (!strcmp(name, nm_list())) {
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "list");
+    took += profiles_merge(list);
+    remember_list(list);
+  }
+  else if (!strncmp(name, nm_pref(), lp)) {
+    took += profsync_merge_bundle(name + lp, p, NULL);
+    remember_row(name + lp, p);
+  }
   else if (!strncmp(name, "activity:", 9)) {
     int missing = 0;
     took += profsync_activity_take(name + 9, p, &missing);
     if (missing) resend(name + 9);
+    else {
+      char key[16];
+      snprintf(key, sizeof key, "@%.10s", name + 9);
+      remember_row(key, p);
+    }
   }
   else if (!strncmp(name, nm_lib(), ll)) { char pid[16]; const char *c = strchr(name + ll, ':'); if (!c || c - (name + ll) >= (int)sizeof pid) return; snprintf(pid, sizeof pid, "%.*s", (int)(c - (name + ll)), name + ll);
     cJSON *a = cJSON_CreateArray(); cJSON_AddItemToArray(a, cJSON_Duplicate(p, 1)); took += profsync_plib_take(pid, a); cJSON_Delete(a); } }
@@ -171,7 +194,7 @@ void profcarry_fetch(void) {
   check_session();
   if (fetching || !profcarry_on() || !sb_auth_key()) return; cJSON *ids = cJSON_CreateArray(); int n = 0;
   for (int i = 0; i < nseen; i++) if (seen[i].mt > seen[i].got) { cJSON_AddItemToArray(ids, cJSON_CreateString(seen[i].id)); seen[i].got = seen[i].mt; if (++n == 100) break; }
-  if (!n) { gotOnce = 1; cJSON_Delete(ids); return; } /* (read already, or none there: writing may start) */
+  if (!n) { gotOnce = 1; lastRead = SDL_GetTicks(); readRetry = editWaiting = 0; cJSON_Delete(ids); return; } /* (read already, or none there: writing may start) */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "ids", ids); cJSON_AddBoolToObject(o, "all", 0);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); fetching = 1;
   if (!body || !net_post_json(STREMIO_API "/api/datastoreGet", body, on_get, (void *)(uintptr_t)epoch))
@@ -192,6 +215,25 @@ static void sent_load(void) { const cJSON *n = store_root_node(sbx_local() ? "pa
 static void sent_save(void) { const char *me = sb_user_id(); if (!me) return; cJSON *n = cJSON_CreateObject(), *m = cJSON_CreateObject(); cJSON_AddStringToObject(n, "u", me); cJSON_AddNumberToObject(n, "l", listSent);
   for (int i = 0; i < nsent; i++) cJSON_AddNumberToObject(m, sent[i].id, sent[i].h); cJSON_AddItemToObject(n, "s", m); store_root_set_node(sbx_local() ? "pairedCarrySent" : "carrySent", n); }
 static unsigned *slot(const char *id) { for (int i = 0; i < nsent; i++) if (!strcmp(sent[i].id, id)) return &sent[i].h; if (nsent == 40) return NULL; snprintf(sent[nsent].id, sizeof sent[nsent].id, "%s", id); sent[nsent].h = 0; return &sent[nsent++].h; }
+/* A cloud read is already acknowledged. Compare future edits with the
+   received content so another device's change does not get echoed back. */
+static void remember_row(const char *id, const cJSON *row) {
+  if (!id || !*id || strlen(id) > 11 || !cJSON_IsObject(row)) return;
+  char *text = cJSON_PrintUnformatted(row);
+  unsigned *h = slot(id);
+  if (h && text) *h = fnv(text);
+  free(text);
+}
+static void remember_list(const cJSON *list) {
+  if (!cJSON_IsArray(list)) return;
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddNumberToObject(o, "v", 1);
+  cJSON_AddItemReferenceToObject(o, "list", (cJSON *)list);
+  char *text = cJSON_PrintUnformatted(o);
+  if (text) listSent = fnv(text);
+  free(text);
+  cJSON_Delete(o);
+}
 /* Keep only IDs and modification dates pending on disk. Read the actual
    title from its profile after the first cloud merge. A failed upload or
    application restart leaves the marker in place for the next attempt. */
@@ -224,7 +266,7 @@ static void library_flush(void) {
   cJSON *changes = cJSON_CreateArray();
   library_attempt = cJSON_CreateObject();
   char iso[40];
-  iso_now(iso, sizeof iso);
+  change_stamp(iso, sizeof iso);
   const cJSON *e;
   cJSON_ArrayForEach(e, map) {
     if (cJSON_GetArraySize(changes) >= 20) break;
@@ -250,6 +292,8 @@ static void reset_session(void) {
   nseen = fetching = gotOnce = writeFailed = writeTaken = migrate = 0;
   cJSON_Delete(blank); blank = NULL;
   listSent = seenKey = nsent = 0;
+  editWaiting = writing = 0;
+  lastRead = readRetry = retryAt = 0;
   pending = 1;
   session[0] = 0;
 }
@@ -295,19 +339,44 @@ void profcarry_tick(void) {
     if (t) { CLOG("[carry] %d changes\n", t); profcarry_applied(); } }
   if (!profcarry_on() || !profiles_on() || !sb_signed_in()) return;
   if (migrate) { migrate = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; changedAt = SDL_GetTicks() - 3000; } /* (entries from before the seal were read: all of it written sealed now) */
-  { static Uint32 retryAt; if (writeFailed) { writeFailed = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; sent_save(); retryAt = SDL_GetTicks() + 60000; CLOG("[carry] the account did not take a write: written again in a minute\n"); }
-    if (retryAt && SDL_GetTicks() < retryAt) return; retryAt = 0; } /* (offline: once a minute, not every few seconds) */
-  if (writeTaken) { writeTaken = 0; sent_save(); } /* (the account took a write: what was sent is kept for the next start) */
-  { pthread_mutex_lock(&qmu); int wait = !gotOnce || fetching || readsPending > 0 || res != NULL; pthread_mutex_unlock(&qmu); if (wait) return; } /* (the account's entries read and merged first) */
+  Uint32 now = SDL_GetTicks();
+  if (writeFailed) {
+    writeFailed = writing = 0;
+    listSent = nsent = 0;
+    sent_load(); /* retry the difference from the last confirmed batch */
+    pending = editWaiting = 1;
+    retryAt = now + 60000;
+  }
+  if (writeTaken) { writeTaken = writing = 0; sent_save(); }
+  if (retryAt && (int32_t)(now - retryAt) < 0) return;
+  retryAt = 0;
+  pthread_mutex_lock(&qmu);
+  int wait = fetching || readsPending > 0 || res != NULL;
+  pthread_mutex_unlock(&qmu);
+  if (wait) return;
+  unsigned key = profsync_serial() * 2654435761u ^ profiles_list_hash();
+  if (key != seenKey) {
+    if (seenKey) editWaiting = 1;
+    seenKey = key;
+    changedAt = now;
+    pending = 1;
+  }
+  /* Only a pending edit can trigger a read here. Merge another device's
+     changes before replacing a stale snapshot, including after offline startup. */
+  if (editWaiting && now - changedAt >= 350 && (!gotOnce || now - lastRead >= 60000)) {
+    if (!readRetry || (int32_t)(now - readRetry) >= 0) {
+      readRetry = now + 60000;
+      sb_sync_soon(1);
+    }
+    return;
+  }
+  if (!gotOnce) return;
   if (__atomic_exchange_n(&library_failed, 0, __ATOMIC_ACQUIRE) == epoch) library_result(0);
   library_flush();
-  /* nothing is built until something changed (a person's value, the list): building the message reads the other
-     profiles' files, never done on a timer (it stuttered the pages once a second on the TV) */
-  Uint32 now = SDL_GetTicks(); unsigned key = profsync_serial() * 2654435761u ^ profiles_list_hash();
-  if (key != seenKey) { seenKey = key; changedAt = now; pending = 1; return; } /* (changing: allow edits to settle) */
-  if (!pending || now - changedAt < 1000) return; pending = 0;
+  if (writing || !pending || now - changedAt < 350) return;
+  pending = editWaiting = 0;
   cJSON *m = profsync_message(); if (!m) return;
-  char iso[40]; iso_now(iso, sizeof iso); cJSON *w = cJSON_CreateArray();
+  char iso[40]; change_stamp(iso, sizeof iso); cJSON *w = cJSON_CreateArray();
   { cJSON *pl = cJSON_CreateObject(); cJSON_AddNumberToObject(pl, "v", 1); cJSON_AddItemToObject(pl, "list", cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(m, "list"), 1)); char *y = cJSON_PrintUnformatted(pl); unsigned lh = fnv(y); free(y);
     if (lh != listSent) { listSent = lh; add_write(w, nm_list(), pl, iso); } cJSON_Delete(pl); }
   const cJSON *pr = cJSON_GetObjectItemCaseSensitive(m, "prefs"), *b; char nm[64];
@@ -335,6 +404,7 @@ void profcarry_tick(void) {
   if (blank) { const cJSON *e; cJSON_ArrayForEach(e, blank) add_write(w, e->valuestring, NULL, iso); cJSON_Delete(blank); blank = NULL; } /* (the old plain ones, emptied) */
   /* (what this device last wrote is kept for its next start once the account has taken it: a process ended before that
      writes it again at the next start, never counts it as sent) */
+  writing = w->child != NULL;
   submit(1, w); cJSON_Delete(m); }
 /* an extra profile's library item changed: sent as main's would be (the library already sends at most once a minute a
    title, and at a pause, the close and the end: core/stremio.c lib_set_progress), sealed */
@@ -359,5 +429,7 @@ void profcarry_lib_changed(const cJSON *item) {
   if (!map) return;
   cJSON_DeleteItemFromObjectCaseSensitive(map, key);
   cJSON_AddStringToObject(map, key, modified);
+  library_retry = 0;
+  if (!gotOnce) editWaiting = 1;
   store_root_set_node("profiles", store_root_node("profiles"));
 }

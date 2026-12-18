@@ -47,6 +47,7 @@ int  sb_session_lost(void);        /* the account said this sign-in no longer ex
 int  sb_addon_on_count(void);
 void sb_streams_cancel(unsigned tok);
 void sb_addon_sync_counts(int *added, int *removed); /* the last sync's addons in and out */
+void sb_library_flush(void);           /* pending local list and playback edits only */
 void sb_pull_library(void (*cb)(int changed, void *ud), void *ud);
 void sb_sync_soon(int force);          /* pull if the last one was a while ago (core/sync.c: boards rebuild when it changed) */
 unsigned sb_lib_sync_age(void);        /* ms since the last library pull began (huge when none yet) */
