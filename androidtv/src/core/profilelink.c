@@ -1,257 +1,250 @@
-/* A short-lived local connection, independent of Cast. Never broadcast a
-   login, account ID or device name. Only the ephemeral public key leaves
-   the phone before both peers have demonstrated the same account context.
-   The user authenticates this particular exchange by comparing 48 bits
-   on the two screens. Never send the comparison value on the wire. */
+/* Restore only. Private account records hold an envelope and a random factor
+   per purpose. The server contributing to HKDF receives only SHA256(factor ||
+   seed). A signed-in account with both records can recover that backup. */
 #include "core/profilelink.h"
+#include "core/profcarry.h"
 #include "core/sbx.h"
-#include "core/sbrand.h"
+#include "core/stremio.h"
+#include "core/net.h"
+#include "core/xtream.h"
 #include "sbcrypto.h"
-#include "uecc/uECC.h"
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
-#ifndef PROFILE_LINK_PORT
-#define PROFILE_LINK_PORT 8767
-#endif
-#ifndef PROFILE_LINK_ADDRESS
-#define PROFILE_LINK_ADDRESS INADDR_BROADCAST
-#endif
-enum { HELLO = 1, CHALLENGE, CONFIRM, GRANT, RECEIPT, REFUSE };
-typedef struct {
-  uint8_t version[4], type, iptv, publicKey[64], iv[12], data[sizeof(LinkPayload)], tag[16];
-} Packet;
+#define RESTORE_URL "https://origins-plus-restore.ach-cha83.workers.dev/v1"
+enum { IDLE, READING, UNLOCKING, PROFILES, PROVIDER, DONE, FAILED };
+enum { LOGIN_BYTES = 704, OVERHEAD = 32 + 12 + 16 };
+static uintptr_t sequence;
 static struct {
-  int host, iptv, phase, fd, bound;
-  double expires, next, throttle;
-  struct sockaddr_in peer;
-  uint8_t account[32], priv[32], pub[64], remote[64], session[32], auth[32];
-  LinkPayload payload;
-  Packet out;
-  char code[15];
-} linkState = {.fd = -1};
-#define L linkState
-
-static void erase(void *v, size_t size) {
-  volatile uint8_t *p = v;
-  while (size--)
-    *p++ = 0;
+  int state, iptv;
+  char account[80], id[25], ref[25];
+  uint8_t box[LOGIN_BYTES + OVERHEAD];
+  const char *message;
+} job;
+static void clear_bytes(void *p, size_t n) {
+  volatile uint8_t *v = p;
+  while (n--)
+    *v++ = 0;
 }
-static int equal(const uint8_t *a, const uint8_t *b, size_t n) {
-  unsigned diff = 0;
-  for (size_t i = 0; i < n; ++i)
-    diff |= a[i] ^ b[i];
-  return diff == 0;
+static int active(void) {
+  const char *a = sb_signed_in() ? sb_user_id() : NULL;
+  return a && *a && !strcmp(a, job.account);
 }
-static int random_bytes(uint8_t *out, unsigned n) {
-  return sb_random(out, n);
+int cloud_busy(void) {
+  return job.state >= READING && job.state <= PROVIDER;
 }
-
-static void message(int type) {
-  memset(&L.out, 0, sizeof L.out);
-  memcpy(L.out.version, "OPL1", 4);
-  L.out.type = type;
-  L.out.iptv = L.iptv;
-  memcpy(L.out.publicKey, L.pub, 64);
-  if (type != HELLO && type != GRANT) {
-    uint8_t mac[32];
-    sbc_hmac_sha256(L.auth, 32, &L.out.type, 1, mac);
-    memcpy(L.out.tag, mac, 16);
-    erase(mac, sizeof mac);
+int cloud_success(void) {
+  return job.state == DONE;
+}
+const char *cloud_message(void) {
+  return job.message ? job.message : "";
+}
+void cloud_close(void) {
+  ++sequence;
+  if (job.state == PROVIDER)
+    xc_cancel();
+  if (job.state == PROFILES)
+    profcloud_cancel();
+  clear_bytes(&job, sizeof job);
+}
+static void finish(int success, const char *message) {
+  ++sequence;
+  clear_bytes(job.box, sizeof job.box);
+  job.state = success ? DONE : FAILED;
+  job.message = message;
+}
+static void invalid(void) {
+  finish(0, "Could not verify this backup. Your existing data is unchanged.");
+}
+static void offline(void) {
+  finish(0, "Could not reach cloud sync. Check your connection and try again.");
+}
+static void hex(const uint8_t *p, size_t n, char *out) {
+  for (size_t i = 0; i < n; i++)
+    snprintf(out + i * 2, 3, "%02x", p[i]);
+}
+static int decode(const char *s, uint8_t *out, size_t n) {
+  if (!s || strlen(s) != 2 * n)
+    return 0;
+  for (size_t i = 0; i < 2 * n; i++) {
+    char c = s[i];
+    int x = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+    if (x < 0)
+      return 0;
+    if (i % 2)
+      out[i / 2] |= x;
+    else
+      out[i / 2] = x << 4;
   }
-  L.next = 0;
+  return 1;
 }
-static void send_packet(void) {
-  if (L.fd >= 0 && L.out.type)
-    sendto(L.fd, &L.out, sizeof L.out, 0, (struct sockaddr *)&L.peer, sizeof L.peer);
+static void record_id(char out[25], const char *kind) {
+  char label[150];
+  uint8_t hash[32];
+  snprintf(label, sizeof label, "Origins+ sync 1/%s/%s", kind, job.account);
+  sbc_sha256(label, strlen(label), hash);
+  memcpy(out, "opx1", 4);
+  hex(hash, 10, out + 4);
 }
-static int finish(int phase) {
-  if (L.fd >= 0)
-    close(L.fd);
-  erase(&L, sizeof L);
-  L.fd = -1;
-  return L.phase = phase;
-}
-void profile_link_close(void) {
-  if (L.phase == LINK_CHECK && L.bound) {
-    message(REFUSE);
-    send_packet();
+static void install(const uint8_t *plain) {
+  if (!job.iptv) {
+    job.state = PROFILES;
+    job.message = "Restoring profiles and settings…";
+    profcloud_adopt(plain);
+    return;
   }
-  finish(LINK_OFF);
-}
-const char *profile_link_code(void) {
-  return L.code;
-}
-int profile_link_host_active(void) {
-  return L.host && L.fd >= 0;
-}
-int profile_link_iptv(void) {
-  return L.iptv;
-}
-int profile_link_start(int host, int iptv, const char *account, double now) {
-  profile_link_close();
-  if (!account || !*account)
-    return finish(LINK_ERROR);
-  sbc_sha256(account, strlen(account), L.account);
-  uECC_set_rng(random_bytes);
-  if (!uECC_make_key(L.pub, L.priv, uECC_secp256r1()))
-    return finish(LINK_ERROR);
-  L.host = host;
-  L.iptv = !!iptv;
-  L.fd = socket(AF_INET, SOCK_DGRAM, 0);
-  if (L.fd < 0 || fcntl(L.fd, F_SETFL, O_NONBLOCK) < 0 || fcntl(L.fd, F_SETFD, FD_CLOEXEC) < 0)
-    return finish(LINK_ERROR);
-  L.peer.sin_family = AF_INET;
-  L.peer.sin_port = htons(PROFILE_LINK_PORT);
-  if (host) {
-    if (bind(L.fd, (struct sockaddr *)&L.peer, sizeof L.peer) < 0)
-      return finish(LINK_ERROR);
-  } else {
-    int yes = 1;
-    if (setsockopt(L.fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes) < 0)
-      return finish(LINK_ERROR);
-    L.peer.sin_addr.s_addr = htonl(PROFILE_LINK_ADDRESS);
-    message(HELLO);
+  XcAccount a = {0};
+  _Static_assert(sizeof a.host + sizeof a.user + sizeof a.pass + sizeof a.label == LOGIN_BYTES,
+                 "v1 provider encoding");
+  memcpy(a.host, plain, 384);
+  memcpy(a.user, plain + 384, 128);
+  memcpy(a.pass, plain + 512, 128);
+  memcpy(a.label, plain + 640, 64);
+  a.uk_gr_only = xc_account()->uk_gr_only;
+  if (a.host[383] || a.user[127] || a.pass[127] || a.label[63] || strncmp(a.host, "https://", 8) ||
+      !a.user[0] || !a.pass[0] || xc_connect(a))
+    invalid();
+  else {
+    job.state = PROVIDER;
+    job.message = "Checking the saved login with your IPTV provider…";
   }
-  L.expires = now + 120;
-  return L.phase = LINK_FIND;
+  clear_bytes(&a, sizeof a);
 }
-
-static int valid_mac(const Packet *in, const uint8_t auth[32]) {
-  uint8_t h[32];
-  sbc_hmac_sha256(auth, 32, &in->type, 1, h);
-  int ok = equal(h, in->tag, 16);
-  erase(h, sizeof h);
+static void unlock(int status, const unsigned char *bytes, size_t len, void *ud) {
+  if ((uintptr_t)ud != sequence || job.state != UNLOCKING || !active())
+    return;
+  uint8_t salt[32] = {0}, key[32] = {0}, plain[LOGIN_BYTES] = {0};
+  size_t n = job.iptv ? LOGIN_BYTES : 32;
+  if (status != 200 || len != 64 || !decode((const char *)bytes, salt, 32))
+    offline();
+  else {
+    sbx_hkdf(salt, 32, job.box, 32, (const uint8_t *)job.id, 24, key, 32);
+    if (sbc_gcm_decrypt(key, 256, job.box + 32, (const uint8_t *)job.id, 24, job.box + 44, n,
+                        job.box + 44 + n, plain))
+      install(plain);
+    else
+      invalid();
+  }
+  clear_bytes(job.box, sizeof job.box);
+  clear_bytes(plain, sizeof plain);
+  clear_bytes(key, sizeof key);
+  clear_bytes(salt, sizeof salt);
+}
+static const char *value(const cJSON *o, const char *k) {
+  return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, k));
+}
+static int read_records(const cJSON *rows, char challenge[65]) {
+  const char *box = NULL, *factor = NULL;
+  const cJSON *row;
+  cJSON_ArrayForEach(row, rows) {
+    const char *id = value(row, "_id"), *type = value(row, "type");
+    if (!id || !type || strcmp(type, "other") ||
+        !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(row, "removed")))
+      return 0;
+    if (!strcmp(id, job.id))
+      box = value(row, "name");
+    if (!strcmp(id, job.ref))
+      factor = value(row, "name");
+  }
+  uint8_t input[64] = {0}, digest[32];
+  int ok = box && factor && !strncmp(box, "OPC1", 4) && !strncmp(factor, "OPF1", 4) &&
+           decode(box + 4, job.box, (job.iptv ? LOGIN_BYTES : 32) + OVERHEAD) &&
+           decode(factor + 4, input, 32);
+  if (ok) {
+    memcpy(input + 32, job.box, 32);
+    sbc_sha256(input, 64, digest);
+    hex(digest, 32, challenge);
+  }
+  clear_bytes(input, sizeof input);
   return ok;
 }
-static void handshake(const Packet *in, struct sockaddr_in from) {
-  const struct uECC_Curve_t *curve = uECC_secp256r1();
-  uint8_t shared[32] = {0}, keys[70] = {0}, context[133];
-  context[132] = in->iptv;
-  if (!uECC_valid_public_key(in->publicKey, curve) ||
-      !uECC_shared_secret(in->publicKey, L.priv, shared, curve))
-    goto done;
-  memcpy(context, "OPL1", 4);
-  memcpy(context + 4, L.host ? in->publicKey : L.pub, 64);
-  memcpy(context + 68, L.host ? L.pub : in->publicKey, 64);
-  sbx_hkdf(L.account, 32, shared, 32, context, sizeof context, keys, sizeof keys);
-  if (!L.host && !valid_mac(in, keys + 32))
-    goto done;
-  memcpy(L.session, keys, 32);
-  memcpy(L.auth, keys + 32, 32);
-  snprintf(L.code, sizeof L.code, "%02X%02X %02X%02X %02X%02X", keys[64], keys[65], keys[66], keys[67],
-           keys[68], keys[69]);
-  L.iptv = in->iptv;
-  L.bound = 1;
-  L.peer = from;
-  memcpy(L.remote, in->publicKey, 64);
-  message(L.host ? CHALLENGE : CONFIRM);
-  if (!L.host)
-    L.phase = LINK_CHECK;
-done:
-  erase(shared, sizeof shared);
-  erase(keys, sizeof keys);
-}
-int profile_link_approve(const LinkPayload *payload) {
-  if (!L.host || L.phase != LINK_CHECK || !payload)
-    return 0;
-  message(GRANT);
-  if (!sb_random(L.out.iv, 12)) {
-    finish(LINK_ERROR);
-    return 0;
-  }
-  /* Enforce mutually exclusive grants, even if a caller passes both. */
-  LinkPayload scope = {0};
-  if (L.iptv) {
-    scope = *payload;
-    erase(scope.secret, sizeof scope.secret);
-  } else
-    memcpy(scope.secret, payload->secret, sizeof scope.secret);
-  sbc_gcm_encrypt(L.session, 256, L.out.iv, L.account, 32, (const uint8_t *)&scope, sizeof scope, L.out.data,
-                  L.out.tag);
-  erase(&scope, sizeof scope);
-  L.phase = LINK_SENDING;
-  send_packet();
-  return 1;
-}
-static void receive(const Packet *in, struct sockaddr_in from, double now) {
-  if (in->iptv > 1 || ((!L.host || L.phase != LINK_FIND) && in->iptv != L.iptv) ||
-      memcmp(in->version, "OPL1", 4))
+static void receive(int status, const unsigned char *bytes, size_t len, void *ud) {
+  (void)len;
+  if ((uintptr_t)ud != sequence || job.state != READING || !active())
     return;
-  if (L.phase == LINK_FIND && in->type == (L.host ? HELLO : CHALLENGE)) {
-    if (now < L.throttle)
-      return;
-    L.throttle = now + .25;
-    if (L.bound && L.iptv == in->iptv && equal(L.remote, in->publicKey, 64)) {
-      send_packet();
-      return;
-    }
-    handshake(in, from);
+  cJSON *j = status == 200 && bytes ? net_json(bytes) : NULL;
+  const cJSON *rows = cJSON_GetObjectItemCaseSensitive(j, "result");
+  char challenge[65];
+  if (!cJSON_IsArray(rows))
+    offline();
+  else if (!cJSON_GetArraySize(rows))
+    finish(0, job.iptv ? "No IPTV backup was found for this account."
+                       : "No profile backup was found for this account.");
+  else if (cJSON_GetArraySize(rows) != 2 || !read_records(rows, challenge))
+    invalid();
+  else {
+    job.state = UNLOCKING;
+    if (!net_post_hdr_t(RESTORE_URL, challenge, "text/plain", NULL, 15000, unlock, (void *)++sequence))
+      offline();
+  }
+  net_json_free(j);
+}
+void cloud_start(int iptv) {
+  cloud_close();
+  const char *a = sb_signed_in() ? sb_user_id() : NULL;
+  if (!a || !*a || strlen(a) >= sizeof job.account || !sb_auth_key() || !*sb_auth_key()) {
+    finish(0, "Sign in to sync your account.");
     return;
   }
-  if (!L.bound || from.sin_addr.s_addr != L.peer.sin_addr.s_addr || from.sin_port != L.peer.sin_port ||
-      !equal(in->publicKey, L.remote, 64))
-    return;
-  if (!L.host && in->type == GRANT && L.phase == LINK_CHECK) {
-    if (!sbc_gcm_decrypt(L.session, 256, in->iv, L.account, 32, in->data, sizeof L.payload, in->tag,
-                         (uint8_t *)&L.payload))
-      return;
-    message(RECEIPT);
-    send_packet();
-    send_packet();
-    send_packet();
-    L.phase = LINK_DONE;
+  strcpy(job.account, a);
+  job.iptv = !!iptv;
+  if (!iptv && profcloud_paired()) {
+    job.state = PROFILES;
+    job.message = "Refreshing profiles and settings…";
+    profcloud_pull();
     return;
   }
-  if (!valid_mac(in, L.auth))
-    return;
-  if (in->type == REFUSE)
-    finish(LINK_DENIED);
-  else if (L.host && L.phase == LINK_FIND && in->type == CONFIRM) {
-    L.phase = LINK_CHECK;
-    L.out.type = 0;
-  } else if (L.host && L.phase == LINK_SENDING && in->type == RECEIPT)
-    finish(LINK_DONE);
+  job.state = READING;
+  job.message = "Retrieving your encrypted backup…";
+  record_id(job.id, iptv ? "iptv" : "profiles");
+  record_id(job.ref, iptv ? "iptv-factor" : "profiles-factor");
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "authKey", sb_auth_key());
+  cJSON_AddStringToObject(o, "collection", "libraryItem");
+  cJSON_AddBoolToObject(o, "all", 0);
+  const char *ids[] = {job.id, job.ref};
+  cJSON_AddItemToObject(o, "ids", cJSON_CreateStringArray(ids, 2));
+  char *body = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  if (!body || !net_post_json(STREMIO_API "/api/datastoreGet", body, receive, (void *)++sequence))
+    offline();
+  if (body) {
+    clear_bytes(body, strlen(body));
+    free(body);
+  }
 }
-int profile_link_tick(const char *account, double now) {
-  if (L.fd < 0)
-    return L.phase;
-  uint8_t digest[32];
-  if (!account || !*account)
-    return finish(LINK_ERROR);
-  sbc_sha256(account, strlen(account), digest);
-  if (!equal(digest, L.account, 32))
-    return finish(LINK_ERROR);
-  if (now >= L.expires)
-    return finish(LINK_TIMEOUT);
-  for (int i = 0; i < 6 && L.fd >= 0 && L.phase != LINK_DONE; i++) {
-    struct sockaddr_in from;
-    socklen_t len = sizeof from;
-    uint8_t bytes[sizeof(Packet) + 1];
-    ssize_t n = recvfrom(L.fd, bytes, sizeof bytes, 0, (struct sockaddr *)&from, &len);
-    if (n < 0)
+void cloud_tick(void) {
+  if (!cloud_busy())
+    return;
+  if (!active()) {
+    cloud_close();
+    finish(0, "Account changed. Sync stopped.");
+    return;
+  }
+  if (job.state == PROVIDER) {
+    int result = xc_poll();
+    if (result > 0)
+      finish(1, "IPTV login synced. Your channel filter is unchanged.");
+    else if (result < 0)
+      finish(0, "Could not verify or save the IPTV login. Your previous login is unchanged.");
+  } else if (job.state == PROFILES) {
+    switch (profcloud_status()) {
+    case CLOUD_BUSY:
       break;
-    if (n == (ssize_t)sizeof(Packet)) {
-      Packet in;
-      memcpy(&in, bytes, sizeof in);
-      receive(&in, from, now);
+    case CLOUD_OK:
+      finish(1, "Your profiles and settings are up to date.");
+      break;
+    case CLOUD_STORAGE:
+      finish(0, "Could not save the account key. Check device storage.");
+      break;
+    case CLOUD_NETWORK:
+      offline();
+      break;
+    default:
+      invalid();
+      break;
     }
   }
-  if (L.fd >= 0 && now >= L.next && L.phase != LINK_DONE) {
-    send_packet();
-    L.next = now + 1;
-  }
-  return L.phase;
-}
-int profile_link_take(LinkPayload *payload) {
-  if (L.phase != LINK_DONE || L.host || L.fd < 0)
-    return 0;
-  *payload = L.payload;
-  finish(LINK_OFF);
-  return 1;
 }

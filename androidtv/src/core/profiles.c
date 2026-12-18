@@ -148,12 +148,15 @@ void profiles_tick(void) { if (!SWT.busy) return; pthread_mutex_lock(&SWT.mu); i
   store_person_attach(t, f); set_active(SWT.id); fprintf(stderr, "[profiles] in use: %s\n", SWT.id); run_hooks(); }
 
 /* ---- the merge ---- */
-int profiles_merge(const cJSON *list) { if (!cJSON_IsArray(list)) return 0; int ch = 0; const cJSON *e;
+static int merge_list(const cJSON *list, int restore);
+int profiles_merge(const cJSON *list) { return merge_list(list, 0); }
+int profiles_restore(const cJSON *list) { return merge_list(list, 1); }
+static int merge_list(const cJSON *list, int restore) { if (!cJSON_IsArray(list)) return 0; int ch = 0; const cJSON *e;
   cJSON_ArrayForEach(e, list) { Profile in; rec_from(&in, e); if (!in.id[0] || strlen(in.id) > 10) continue; profiles_saw_rev(in.r);
-    if (!pl()) { if (!strcmp(in.id, PROF_MAIN) && cJSON_GetArraySize(list) < 2) continue; list_begin(); }
+    if (!pl()) { if (!restore && !strcmp(in.id, PROF_MAIN) && cJSON_GetArraySize(list) < 2) continue; list_begin(); }
     Profile *l = rec(in.id);
     if (!l) { if (npr >= 15) continue; pr[npr++] = in; ch++; continue; }
-    if (in.r > l->r || (in.r == l->r && strcmp(in.by, l->by) > 0)) { if (memcmp(l, &in, sizeof in)) { int gone = in.del && !l->del; *l = in; ch++;
+    if (restore || in.r > l->r || (in.r == l->r && strcmp(in.by, l->by) > 0)) { if (memcmp(l, &in, sizeof in)) { int gone = in.del && !l->del; *l = in; ch++;
         if (gone) { char f[1200]; profiles_file_of(in.id, f, sizeof f); if (!store_person_on() || strcmp(pjs(pl(), "active", ""), in.id)) store_remove_file(f); person_files_remove(in.id); } } } } /* (deleted elsewhere: its files go here too) */
   if (ch) { save(); const char *ra = pjs(pl(), "active", PROF_MAIN); const Profile *a = profiles_get(ra);
     if (store_person_on() && (!a || a->del)) { char was[12]; snprintf(was, sizeof was, "%s", ra); use_main_now(); char f[1200]; profiles_file_of(was, f, sizeof f); if (!a || a->del) store_remove_file(f); } /* (the one in use deleted elsewhere: main takes over) */

@@ -61,15 +61,18 @@ static int same_account(void) {
 int profcloud_paired(void) {
   return pull.paired && same_account();
 }
+void profcloud_cancel(void) {
+  if (pull.status == CLOUD_BUSY) complete_pull(CLOUD_IDLE);
+}
 int profcloud_status(void) {
   return pull.status;
 }
 int profcloud_offer(void) {
-  if (!same_account() || pull.paired || pull.candidate || pull.offered || !pull.dir[0])
+  if (!same_account() || pull.paused || pull.paired || pull.candidate || pull.offered || !pull.dir[0])
     return 0;
   pull.offered = 1;
   char flag[1280];
-  snprintf(flag, sizeof flag, "%s/asked", pull.dir);
+  snprintf(flag, sizeof flag, "%s/cloud-v1", pull.dir);
   if (!access(flag, F_OK))
     return 0;
   FILE *f = fopen(flag, "w");
@@ -100,7 +103,7 @@ static void request_list(void) {
   request_rows(GET_LIST, ids);
 }
 void profcloud_pull(void) {
-  if (profcloud_paired() && profcarry_on() && pull.status != CLOUD_BUSY)
+  if (profcloud_paired() && keys_for_account() && pull.status != CLOUD_BUSY)
     request_list();
 }
 void profcloud_adopt(const uint8_t secret[32]) {
@@ -173,7 +176,7 @@ void profcarry_fetch(void) {
 
 /* The standard library metadata pass discovers secondary library rows. */
 void profcarry_seen(const char *id, double mt) {
-  if (!profcloud_paired() || !id || strlen(id) != 24 || !profcarry_ours(id))
+  if (!profcloud_paired() || !id || !strncmp(id, "opx1", 4) || strlen(id) != 24 || !profcarry_ours(id))
     return;
   for (int i = 0; i < pull.count; i++)
     if (!strcmp(pull.items[i].id, id)) {
@@ -310,7 +313,7 @@ static void receive_prefs(const cJSON *rows) {
     else
       cJSON_Delete(v);
   }
-  /* No partial snapshot, and no trust persisted until the grants decrypt
+  /* No partial snapshot, and no trust persisted until we decrypt
      this account's list and every live profile's preferences. */
   cJSON_ArrayForEach(it,
                      pull.list) if (!removed(it) && !cJSON_GetObjectItemCaseSensitive(prefs, record_id(it))) {

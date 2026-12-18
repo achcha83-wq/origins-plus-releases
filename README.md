@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.23
+## Download 1.2.24
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.23/tv.stremioorigin.iptv_1.2.23_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.23/Origins-Plus-1.2.23-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.23/Origins-Plus-1.2.23-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.23/Origins-Plus-1.2.23-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.24/tv.stremioorigin.iptv_1.2.24_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.24/Origins-Plus-1.2.24-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.24/Origins-Plus-1.2.24-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.24/Origins-Plus-1.2.24-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.23/Origins-Plus-1.2.23-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.24/Origins-Plus-1.2.24-SHA256.txt)
 
 ## First launch
 
@@ -23,22 +23,20 @@ A new installation starts without accounts, profiles, personal settings, playlis
 
 The app stores IPTV credentials in a separate local file on your device. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
 
-## Encrypted profile sync
+## Cloud sync
 
-Paired LG webOS, Android TV, Fire TV and Mac installations can sync profiles, supported preferences and secondary movie and series libraries through the same Stremio account. The app merges the profile list before applying preferences.
+Sign in with the same Stremio account on each device. Once your account has a backup, you can restore it with the other devices off. No approval code or shared Wi-Fi is required.
 
-Trusted devices use a matching private `profile-sync.key` bound to the account. Keep this file private and back it up securely.
+- **Sync account with the cloud** downloads profiles and supported settings. Android phones and tablets also refresh secondary libraries. They only read profile data from the cloud. Existing TV and Mac background sync continues.
+- **Sync IPTV** restores the encrypted provider login separately. The app checks the login with the provider before saving it and keeps the device’s channel filter. Removing the local login leaves the backup in place.
 
-### Android phones and tablets
+On Android phones and tablets, find both actions under **Settings → Account**. At sign-in, **Sync profiles and settings** starts on and **Sync IPTV** starts off. Turning on IPTV requests a single restore. To use either button later, install the update over your existing app and stay signed in.
 
-On the sign-in screen, choose what this device should sync. You can change either item separately later in **Settings → Account**.
+On LG, Fire TV, Android TV and Mac, use **Settings → Profiles**. A locked main profile retains its access controls.
 
-- **Sync profiles and settings** starts on. After one approval, this device reads profiles, supported preferences and secondary libraries from the encrypted backup at startup and during normal background refreshes. **Sync from cloud** refreshes them on demand. Mobile changes to these profile records stay local. A refresh can replace local values with cloud values. Your active profile, device-specific options and ordinary Stremio library keep their existing behaviour.
-- **Sync IPTV login** starts off. Switch it on for a one-time local transfer, or use the separate **Sync IPTV login** button whenever credentials change. Confirm before replacing a saved login. The app checks the new login with the provider first and keeps your channel filter. IPTV credentials stay outside the profile backup.
+Anyone with access to the signed-in Stremio account can recover its backed-up data, including an IPTV login if one was backed up. Protect the account and only sign in on trusted devices. The encrypted backups and separate random factors use private Stremio library records. A Cloudflare service receives a random digest to help unlock each backup. The apps send it no Stremio login, IPTV credentials or profile data. Recovery needs access to both services.
 
-For approval, use Origins+ 1.2.23 or later on both devices. Sign in to the same Stremio account and connect both devices to the same Wi-Fi. On a trusted Mac or TV, open **Settings → Profiles → Approve Android**. For profiles, use a device already paired with your encrypted profile backup. For IPTV, use a device with a working provider login. Only continue if the codes match and the request is yours. Choose **Codes match** on Android and **Approve** on the other screen. Requests expire after two minutes. If you picked both options, reopen **Approve Android** for the second request.
-
-Installing over the previous Android package keeps your local app data. If you're already signed in, you can use **Settings → Account** without signing out. The installers contain no accounts or pairing keys.
+The installers contain no accounts or provider details. These buttons download existing backups. Entering a login in Live TV saves it locally. If your provider changes, the account owner must refresh the encrypted backup before other devices can download the new login.
 
 ## Stream languages
 

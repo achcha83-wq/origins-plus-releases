@@ -192,6 +192,7 @@ void net_json_free(struct cJSON *j) { cJSON_Delete(j); }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }
 int sb_signed_in(void) { return sb_auth_key() != NULL; }
 const char *sb_user_id(void) { return "acct0007gggg"; }
+void sb_sync_soon(int force) { (void)force; }
 int sb_hidden_id(const char *id) { return id && profcarry_ours(id); }
 static int wait_posts(int want, int ms) { for (int i = 0; i < ms / 50; i++) { profcarry_tick(); if (posts >= want) { usleep(50 * 1000); return posts; } usleep(50 * 1000); } return posts; }
 static void feed(const cJSON *items) { cJSON *o = cJSON_CreateObject(); cJSON_AddItemToObject(o, "result", cJSON_Duplicate(items, 1)); char *t = cJSON_PrintUnformatted(o); cJSON_Delete(o); getCb(200, (const unsigned char *)t, strlen(t), getUd); free(t); }

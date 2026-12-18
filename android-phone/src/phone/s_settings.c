@@ -552,10 +552,10 @@ static float main_list(float y) {
       if (in) {
         y += head(y, T("Account")); grp(y, 2);
         rowSubOk = 1;
-        act_row(y, "st_user", TINT_BLUE, T("Sync from cloud"),
+        act_row(y, "st_user", TINT_BLUE, T("Sync account with the cloud"),
                 T(profcloud_auto() ? "Profiles and settings · Automatic" : "Profiles and settings"), sync_action, 0); y += RH;
         rowSubOk = 1;
-        act_row(y, "st_link", TINT_PURPLE, T("Sync IPTV login"), T("From your Mac or TV over Wi-Fi"), sync_action, 1);
+        act_row(y, "st_link", TINT_PURPLE, T("Sync IPTV"), T("Restore your encrypted login"), sync_action, 1);
         y = grp_end();
       }
       y += head(y, T("Watch")); grp(y, 2);

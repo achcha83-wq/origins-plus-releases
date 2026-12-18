@@ -140,7 +140,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 #include "approval.inc"
-static Setting profS[PROF_MAX + 3]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
+static Setting profS[PROF_MAX + 4]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
 static Setting iptv[2], lookAcc, lookB[4], playBase[17], streamSettings[2], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
@@ -261,7 +261,10 @@ static int prof_opts(void) { int n = 0;
   for (int i = 0; i < profiles_count(); i++) { const Profile *p = profiles_at(i); char k[40]; snprintf(k, sizeof k, "__prof:%s", p->id); set_act(&profS[n], k, p->name[0] ? p->name : "\xe2\x80\xa2", ""); profS[n].raw = 1; n++; }
   if (profiles_count() < PROF_MAX) set_act(&profS[n++], "__profAdd", "Add", "");
   if (profiles_on()) set_s(&profS[n++], "__profAsk", "Ask at start", "", OO, 2, "true");
-  if (sb_signed_in()) set_act(&profS[n++], "__approveAndroid", "Approve Android", "Pair a phone or tablet on this Wi-Fi");
+  if (sb_signed_in()) {
+    set_act(&profS[n++], "__cloudAccount", "Sync account with the cloud", "Restore profiles and settings");
+    set_act(&profS[n++], "__cloudIPTV", "Sync IPTV", "Restore your encrypted IPTV login");
+  }
   return n; }
 static int about_opts(void) {
   int n = 0; const char *av = update_avail(); int st = update_state(); aboutSeen = update_serial();
@@ -678,9 +681,10 @@ static int key(int k) {
       if (!strcmp(op->k, "__tserver")) { qrcard_show_tserver(ts_closed, NULL); return 1; }
       if (!strncmp(op->k, "__prof:", 7)) { int i = (int)(op - cat->opts); if (i >= 0 && i < PROF_MAX + 2 && pcFd[i] > 0) whos_edit_from(op->k + 7, pcFx[i], pcFy[i], pcFd[i]); else whos_edit(op->k + 7); return 1; }
       if (!strcmp(op->k, "__profAdd")) { whos_edit(NULL); return 1; }
-      if (!strcmp(op->k, "__approveAndroid")) {
-        if (profiles_locked(PROF_MAIN)) whos_lock_then(PROF_MAIN, approval_open);
-        else approval_open();
+      if (!strcmp(op->k, "__cloudAccount") || !strcmp(op->k, "__cloudIPTV")) {
+        if (profiles_locked(PROF_MAIN) && strcmp(profiles_active(), PROF_MAIN))
+          toast("Switch to the main profile to sync.", 3000, NULL);
+        else cloud_panel_open(!strcmp(op->k, "__cloudIPTV"));
         return 1;
       }
       if (!strcmp(op->k, "__lookList")) { lookList = 1; play_layout(); S.idx = 0; S.dirty = 1; return 1; } /* the plain list, in place (Back: the two rows again) */

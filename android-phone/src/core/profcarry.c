@@ -46,7 +46,7 @@ int profcarry_on(void) {
   const char *e = getenv("SB_PROFSYNC"); int on = e ? strcmp(e, "0") != 0 : strcmp(store_root_get("profSync", "on"), "off") != 0; /* (SB_PROFSYNC=0: development runs on a real account) */
   return on && keys_for_account(); }
 int profcarry_ours(const char *id) {
-  if (!id) return 0; if (!strncmp(id, old_prefix(), 7)) return 1;
+  if (!id) return 0; if (!strncmp(id, "opx1", 4) && strlen(id) == 24) return 1; if (!strncmp(id, old_prefix(), 7)) return 1;
   if (!sbx_on() || strlen(id) != 24 || !keys_for_account()) return 0;
   pthread_mutex_lock(&kmu); int r = sbx_is_ours(id); pthread_mutex_unlock(&kmu); return r; }
 #ifndef SB_PHONE

@@ -41,14 +41,6 @@ static const int NGEN = 0;
 static uint8_t localSecret[32], accountHash[32];
 static int localOn, testOn;
 void sbx_test_secret(const uint8_t s[32]) { memcpy(localSecret, s, 32); testOn = 1; }
-int sbx_pair_secret(const char *account, uint8_t out[32]) {
-  if (!localOn || !account || !*account || !out) return 0;
-  uint8_t hash[32];
-  sbc_sha256(account, strlen(account), hash);
-  if (memcmp(hash, accountHash, sizeof hash)) return 0;
-  memcpy(out, localSecret, 32);
-  return 1;
-}
 int sbx_local(void) { return localOn; }
 int sbx_on(void) { return localOn || testOn || NGEN > 0; }
 static int gens(void) { return (localOn || testOn) ? 1 : NGEN; }
@@ -113,6 +105,33 @@ static void derive(int g, const char *a, Keys *k) {
 /* ids already looked at: 0 unknown, 1 ours, 2 not ours */
 #define NSEEN 512
 static struct { char id[25]; uint8_t v; } seen[NSEEN]; static int seenAt;
+void sbx_forget_local(void) {
+  wipe(localSecret, sizeof localSecret); wipe(accountHash, sizeof accountHash);
+  wipe(K, sizeof K); wipe(curAcct, sizeof curAcct); wipe(seen, sizeof seen);
+  localOn = haveKeys = seenAt = 0;
+}
+int sbx_candidate(const char *account, const uint8_t secret[32]) {
+  if (sbx_on() || !account || !*account || !secret) return 0;
+  sbc_sha256(account, strlen(account), accountHash);
+  memcpy(localSecret, secret, 32);
+  localOn = 1;
+  if (sbx_account(account)) return 1;
+  sbx_forget_local();
+  return 0;
+}
+/* Only after opening this account's cloud snapshot. Never replace a key. */
+int sbx_commit_local(const char *dir) {
+  char path[1200], tmp[1220];
+  if (!localOn || !haveKeys || !dir || !*dir ||
+      snprintf(path, sizeof path, "%s/profile-sync.key", dir) >= (int)sizeof path) return 0;
+  snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+  int fd = mkstemp(tmp);
+  if (fd < 0) return 0;
+  int ok = !fchmod(fd, 0600) && write(fd, "OPK1", 4) == 4 &&
+           write(fd, accountHash, 32) == 32 && write(fd, localSecret, 32) == 32 && !fsync(fd);
+  if (close(fd) || !ok || rename(tmp, path)) { unlink(tmp); return 0; }
+  return 1;
+}
 int sbx_account(const char *a) {
   if (!sbx_on() || !a || !*a || strlen(a) >= sizeof curAcct) { haveKeys = 0; return 0; }
   if (haveKeys && !strcmp(a, curAcct)) return 1;

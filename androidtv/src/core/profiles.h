@@ -74,4 +74,5 @@ unsigned profiles_list_hash(void);   /* changes only when the list does */
 const char *profiles_device(void);   /* this device's id in revisions (first 8 of castId) */
 long long profiles_next_rev(void);   /* a new revision for a change made here */
 void   profiles_saw_rev(long long r);/* the counter never below a revision seen */
+int profiles_restore(const cJSON *list);
 #endif

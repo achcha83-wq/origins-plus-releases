@@ -83,13 +83,16 @@ static int valid_pref(const char *key, const cJSON *value) {
   if (strcmp(key, "liveTabOrder")) return strlen(s) < 64;
   return strlen(s) <= 128 * 1024 && !s[strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789,-")];
 }
-int profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer) {
+static int merge_bundle(const char *id, const cJSON *b, int *mineNewer, int restore);
+int profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer) { return merge_bundle(id, b, mineNewer, 0); }
+int profsync_restore_bundle(const char *id, const cJSON *b) { return merge_bundle(id, b, NULL, 1); }
+static int merge_bundle(const char *id, const cJSON *b, int *mineNewer, int restore) {
   if (!cJSON_IsObject(b)) return 0; Src s; if (!src_open(&s, id)) return 0; int ch = 0, mine = 0;
   const cJSON *k = cJSON_GetObjectItemCaseSensitive(b, "k"), *e;
   /* the preferences, one by one */
   cJSON_ArrayForEach(e, k) { const cJSON *v; long long r; const char *by; if (!e->string || !travels(e->string) || !take_triple(e, &v, &r, &by) || !valid_pref(e->string, v)) continue;
     profiles_saw_rev(r); const char *lby; long long lr = rev_get(id, e->string, &lby); const cJSON *cur = src_get(&s, e->string);
-    if (newer(r, by, lr, lby)) { if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, e->string, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, e->string, r, by); }
+    if (restore || newer(r, by, lr, lby)) { if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, e->string, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, e->string, r, by); }
     else if (newer(lr, lby, r, by)) mine = 1; }
   for (int i = 0; store_person_key_at(i); i++) { const char *key = store_person_key_at(i); if (!travels(key)) continue; /* (something here the other side has not) */
     if (cJSON_IsString(src_get(&s, key)) && rev_get(id, key, NULL) > 0 && !cJSON_GetObjectItemCaseSensitive(k, key)) mine = 1; }
@@ -97,7 +100,7 @@ int profsync_merge_bundle(const char *id, const cJSON *b, int *mineNewer) {
   for (int f = 0; f < NKF; f++) { const cJSON *fo = cJSON_GetObjectItemCaseSensitive(b, KF[f].bun); size_t pl = strlen(KF[f].pre);
     cJSON_ArrayForEach(e, fo) { const cJSON *v; long long r; const char *by; if (!e->string || strlen(e->string) > 150 || !take_triple(e, &v, &r, &by) || !cJSON_IsString(v) || (int)strlen(v->valuestring) >= KF[f].vmax) continue; profiles_saw_rev(r); /* (an addon's key can be its address: up to 150) */
       char key[200]; snprintf(key, sizeof key, "%s%s", KF[f].pre, e->string); const char *lby; long long lr = rev_get(id, key, &lby);
-      if (newer(r, by, lr, lby)) { const cJSON *cur = src_get(&s, key); if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, key, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, key, r, by); }
+      if (restore || newer(r, by, lr, lby)) { const cJSON *cur = src_get(&s, key); if (!cJSON_IsString(cur) || strcmp(cur->valuestring, v->valuestring)) { src_set(&s, key, cJSON_CreateString(v->valuestring)); ch++; } rev_put(id, key, r, by); }
       else if (newer(lr, lby, r, by)) mine = 1; }
     cJSON_ArrayForEach(e, s.t) if (e->string && !strncmp(e->string, KF[f].pre, pl) && rev_get(id, e->string, NULL) > 0 && !cJSON_GetObjectItemCaseSensitive(fo, e->string + pl)) mine = 1; }
   src_close(&s); if (mineNewer && mine) *mineNewer = 1; if (ch) serial++; return ch; }

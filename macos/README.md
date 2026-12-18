@@ -28,7 +28,7 @@ Paired Origins+ installations exchange encrypted profile records through the sig
 
 A pairing uses the same private `profile-sync.key` in each installation's data directory. Its binary contents are the four bytes `OPK1`, the SHA-256 digest of the Stremio user ID and 32 random bytes. The file must belong to the app user with mode 0600. On webOS an initial transfer from the developer account can use mode 0640 and the app's group. The app claims that file on first launch. Builds with a built-in sync secret skip local pairing.
 
-Keep the key out of packages, Git, logs and support reports. A fresh installation needs the original key and a matching login. Generating another key creates a separate set of encrypted entries. Losing every copy prevents recovery of the paired entries. The standard Stremio client does not interpret them as profiles.
+Keep the key out of packages, Git, logs and support reports. With an existing recovery backup, sign in and use **Settings → Profiles → Sync account with the cloud** to restore the original key. Use **Sync IPTV** separately for a backed-up provider login. Generating another key creates a separate set of encrypted entries. Losing every copy prevents recovery of the paired entries. The standard Stremio client does not interpret them as profiles.
 
 ## Live TV startup check
 
