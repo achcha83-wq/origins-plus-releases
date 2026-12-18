@@ -10,6 +10,8 @@
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+unsigned ph_home_revision(void);
+int ph_home_catalogues(const ItemList **rows, int cap);
 #include "ui/gfx.h"
 
 extern float INS_T, INS_B, phDt;  /* the status bar and the gesture bar, in units; this frame's step */

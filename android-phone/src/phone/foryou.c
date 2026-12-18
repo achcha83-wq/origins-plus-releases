@@ -3,6 +3,8 @@
    ending with "Rate a few". A pill changes the whole row; More opens the other moods as a sheet. On mobile data the
    titles already on the phone come first. Nothing is asked here: the engine builds on its own and the row reads it. */
 #include "phone/phone.h"
+#include "phone/home_picks.h"
+#include "core/store.h"
 #include "core/taste.h"
 #include "core/stremio.h"
 #include "core/i18n.h"
@@ -25,13 +27,33 @@ static unsigned shownVer = ~0u; static char shown[48][16]; static int nshown;
 static int on_mobile(void) { extern const char *crashrep_net(void); const char *n = crashrep_net(); return n && !strncmp(n, "mobile", 6); }
 /* the picks for now: the engine's row, of the kind Home shows (Series or Films picked), on mobile data the downloaded first */
 static void refresh(int filter) {
-  if (fyVer == taste_version() && fyFilter == filter) return; fyVer = taste_version(); fyFilter = filter;
+  static unsigned sources;
+  if (fyVer == taste_version() && fyFilter == filter && sources == ph_home_revision()) return;
+  int reset = fyFilter != filter;
+  sources = ph_home_revision();
+  fyVer = taste_version();
+  fyFilter = filter;
   itemlist_clear(&fy); ItemList all; memset(&all, 0, sizeof all); taste_row(&all, 40); taste_moment(&fyM);
   { int L[TMD_N], n = 0; for (int i = 0; i < fyM.nchips && n < TMD_N; i++) if (fyM.chips[i] != TMD_MORE) L[n++] = fyM.chips[i];
     int mo[TMD_N], nm = taste_moods_more(mo, TMD_N); for (int i = 0; i < nm && n < TMD_N; i++) { int in = 0; for (int k = 0; k < n; k++) in |= L[k] == mo[i]; if (!in && mo[i] != TMD_MORE) L[n++] = mo[i]; }
     int same = n == npch; for (int i = 0; same && i < n; i++) { int in = 0; for (int k = 0; k < npch; k++) in |= pch[k] == L[i]; same = in; }
     if (!same) { memcpy(pch, L, sizeof(int) * (size_t)n); npch = n; } }
+  /* A build with no TMDB key may never produce a graph. Use the already
+     loaded catalogues until there are usable picks. Preserve mood filters. */
+  int usable = 0;
+  for (int i = 0; i < all.n; i++)
+    if (!filter || !strcmp(all.items[i].type, filter == 1 ? "series" : "movie")) usable++;
+  if (!usable && fyM.chosen <= TMD_FORYOU) {
+    const ItemList *rows[128];
+    int count = ph_home_catalogues(rows, 128);
+    itemlist_clear(&all);
+    if (count && (all.items = calloc(24, sizeof(Item))))
+      home_picks(&all, 24, filter, rows, count, store_node("lib"), store_node("tasteMarks"),
+                 store_node("cwHide"), store_node("tasteRest"), (double)time(NULL));
+  }
+  if (reset) fyS.pos = fyS.vel = 0;
   fy.items = calloc(all.n ? (size_t)all.n : 1, sizeof(Item)); fy.n = 0;
+  if (!fy.items) { itemlist_clear(&all); return; }
   extern int ph_dl_done_any(const char *id); int mob = on_mobile();
   for (int pass = mob ? 0 : 1; pass < 2; pass++) for (int i = 0; i < all.n; i++) { const Item *it = &all.items[i];
       if (filter && strcmp(it->type, filter == 1 ? "series" : "movie")) continue;
@@ -95,7 +117,7 @@ static void rate_card(float x, float y, float w, float h) {
     gfx_rrect(x + w - 12 - bw, y + 12, bw, bh, bh / 2, BLACK_A(150)); gfx_ring(x + w - 12 - bw, y + 12, bw, bh, bh / 2, 1, WHITE_A(40)); text_draw(c, x + w - 12 - bw / 2, y + 12 + bh / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, WHITE_A(240), 0, 0, ALIGN_CENTER); }
   gfx_ring(x, y, w, h, R, 1, WHITE_A(pr ? 60 : 30)); gfx_scale_pop(); hit_act(x, y, w, h, rate_act, 0, 0); }
 
-/* the row: its room taken from the start (a placeholder while the first picks are built), so nothing under it moves */
+/* Show this row only once it contains something the viewer can open. */
 static int rq_unrated(void);
 #define RATE_MIN 5 /* (the tile shows once this many watched titles are unmarked) */
 static void rq_preview_open(void) { static int done; if (done || !getenv("SB_RATE_OPEN")) return; done = 1; extern void ph_rate_open(void); ph_rate_open(); } /* (the Mac preview: open it to look at, SB_RATE_DX / SB_RATE_DY hold a card mid-swipe) */
@@ -103,11 +125,10 @@ int ph_foryou_tile_now(void) { return rq_unrated() >= RATE_MIN && (fyM.chosen < 
 float ph_foryou_row(float y, HitFn focus, int rowIdx, int focusedIdx, int filter) {
   if (!sb_signed_in()) return 0; /* (Taste builds for an account: signed out, no row) */
   rq_preview_open();
-  refresh(filter); const float cw = POSTER_W, ch = POSTER_H, gap = 14; int ready = taste_ready(), tile = rq_unrated() >= RATE_MIN && (fyM.chosen < 0 || fyM.chosen == TMD_FORYOU); /* (Rate a few only on For you itself, never a mood's picks, and only with enough watched titles left unmarked) */
-  if (ready && !fy.n && !tile) return 0; /* (nothing to show: no row) */
+  refresh(filter); const float cw = POSTER_W, ch = POSTER_H, gap = 14; int tile = rq_unrated() >= RATE_MIN && (fyM.chosen < 0 || fyM.chosen == TMD_FORYOU); /* (Rate a few only on For you itself, never a mood's picks, and only with enough watched titles left unmarked) */
+  if (!fy.n && !tile) return 0; /* An empty catalogue can still arrive later. */
   if (shownVer != taste_version()) { shownVer = taste_version(); nshown = 0; }
   float top = y; y += chips_draw(y) + 22; /* (the big For you pill is the row's name; the moods beside it) */
-  if (!ready && !fy.n) { for (int c = 0; c < 4; c++) ph_box(PAD + c * (cw + gap), y, cw, ch, 14); return y + ch + 36 - top; } /* (the first picks on their way) */
   if (!fy.n) { rate_card(app_rtl() ? SB_W - PAD - cw : PAD, y, cw, ch); return y + ch + 36 - top; } /* (no picks yet: Rate a few, alone, starts it) */
   int n = fy.n, rtl = app_rtl(); fyS.max = (n + tile) * (cw + gap) - gap + 2 * PAD - SB_W; if (fyS.max < 0) fyS.max = 0; scroll_tick(&fyS); ph_drag(0, y, SB_W, ch + 8, &fyS, 0);
   float st = (float)(app_now() - swapAt);
@@ -129,14 +150,18 @@ float ph_foryou_row(float y, HitFn focus, int rowIdx, int focusedIdx, int filter
 /* ---- Rate a few: what this profile watched (newest first), none marked yet;
    one tap each (Love, Like, Not for me) or Skip; the card goes, the next comes forward. Marks go as every mark does:
    the profile's set, synced to the TVs ---- */
-#include "core/store.h"
-#include "core/json.h"
 #define RATE_MAX 30
 /* watched enough to rate: a film marked or finished, or half of it (or 45 minutes) seen; a series marked, or 40
    minutes of it seen. A title only opened or played a moment is never offered */
 static int rq_watched(const cJSON *x) { const cJSON *st = js_obj(x, "state"); double ow = js_num(st, "overallTimeWatched", 0), du = js_num(st, "duration", 0); int tw = js_num(st, "timesWatched", 0) > 0, fw = js_num(st, "flaggedWatched", 0) > 0;
   if (tw || fw) return 1; if (!strcmp(js_str(x, "type", ""), "series")) return ow >= 40 * 60000.0; return (du > 0 && ow >= 0.5 * du) || ow >= 45 * 60000.0; }
-static int rq_unrated(void) { static double at = -10; static int n; if (app_now() - at < 3) return n; at = app_now(); n = 0; tpN = 0;
+static int rq_unrated(void) {
+  static unsigned lastHome, lastTaste = ~0u;
+  static int n;
+  if (lastHome == ph_home_revision() && lastTaste == taste_version()) return n;
+  lastHome = ph_home_revision();
+  lastTaste = taste_version();
+  n = 0; tpN = 0;
   const cJSON *lib = store_node("lib"), *x; if (!cJSON_IsObject(lib)) return 0;
   cJSON_ArrayForEach(x, lib) { if (!rq_watched(x)) continue;
     const char *id = js_str(x, "_id", ""); if (strncmp(id, "tt", 2) || taste_mark(id) != TASTE_NONE) continue;
