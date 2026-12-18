@@ -439,10 +439,21 @@ static void epd_draw(float a) { ph_fly_ready(&E.it);
       { char en[8]; snprintf(en, sizeof en, "%d", E.ep[i].e); float bw = text_width(en, F_TINY, 900, 0) + 18; gfx_rrect(tx + 8, ty + 8, bw, 30, 9, BLACK_A(160)); text_draw(en, tx + 8 + bw / 2, ty + 23 - text_line_height(F_TINY) / 2.0f, F_TINY, 900, WHITE_A(240), 0, 0, ALIGN_CENTER); }
       float nx = tx + tw + 18, nw = PAD + cw - nx - 76; char nm[220]; if (E.ep[i].nm[0]) snprintf(nm, sizeof nm, "%s", E.ep[i].nm); else { char en[12]; snprintf(en, sizeof en, "%d", E.ep[i].e); snprintf(nm, sizeof nm, "%s", T1("Episode {n}", "n", en)); }
       int enl = text_draw_wrapped(nm, nx, ry + 18, nw, 2, F_BODY, 700, st >= 0 ? TXT3 : TXT, 0, ALIGN_START, 30);
-      { char sub[96]; snprintf(sub, sizeof sub, "S%d E%d%s", E.ep[i].s, E.ep[i].e, st == DL_DONE ? "" : ""); float sy2 = ry + 24 + enl * 30; float sw2 = text_draw(sub, nx, sy2, F_TINY, 700, TXT3, 0.3f, 0, ALIGN_START);
-        if (st == DL_DONE) text_draw(T("Downloaded"), nx + sw2 + 12, sy2, F_TINY, 700, C1, 0, 0, ALIGN_START); else if (E.ep[i].watched) icon_draw("eye", nx + sw2 + 12, sy2 - 4, 26, TXT3); }
+      {
+        char sub[96], status[144];
+        snprintf(sub,sizeof sub,"S%d E%d", E.ep[i].s, E.ep[i].e);
+        float sy2 = ry + 24 + enl * 30;
+        float sw2 = text_width(sub,F_TINY,700,0.3f);
+        ph_dl_label(ph_dl_find(E.it.id,E.ep[i].id),status,sizeof status);
+        int fit = st < 0 || sw2 + 12 + text_width(status,F_TINY,700,0) <= nw;
+        if (fit) text_draw(sub, nx, sy2, F_TINY, 700, TXT3, 0.3f, nw, ALIGN_START);
+        if (st >= 0) {
+          float offset = fit ? sw2 + 12 : 0;
+          text_draw(status,nx+offset,sy2,F_TINY,700,C1,0,nw-offset,ALIGN_START);
+        } else if (E.ep[i].watched) icon_draw("eye", nx+sw2+12,sy2-4,26,TXT3);
+      }
       float ccx = PAD + cw - 42, ccy = ry + (rh - 12) / 2;
-      if (st == DL_DONE) { gfx_circle(ccx, ccy, 20, C0); icon_draw("ph_down", ccx - 12, ccy - 12, 24, WHITE_A(255)); }
+      if (st == DL_DONE) { gfx_circle(ccx, ccy, 20, C0); icon_draw("ph_check", ccx - 12, ccy - 12, 24, WHITE_A(255)); }
       else if (st >= 0) { gfx_ring(ccx - 20, ccy - 20, 40, 40, 20, 3, WHITE_A(40)); for (int q = 0; q <= 30; q++) { if (q > 30 * pr) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(ccx + 18.5f * sinf(an), ccy - 18.5f * cosf(an), 2, C1); } }
       else { gfx_ring(ccx - 20, ccy - 20, 40, 40, 20, 2.5f, WHITE_A((int)(120 * (1 - clampf(k, 0, 1))))); if (k > 0.01f) { float r = 20 * clampf(k, 0, 1.15f); gfx_circle(ccx, ccy, r, C0); gfx_opacity_push(clampf(k, 0, 1)); icon_draw("ph_check", ccx - 14, ccy - 14, 28, CF); gfx_opacity_pop(); } }
       gfx_offset_pop(); gfx_opacity_pop(); hit_act(PAD, ry, cw, rh - 12, ep_toggle, i, 0); }

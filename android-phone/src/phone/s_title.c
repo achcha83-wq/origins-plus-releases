@@ -343,8 +343,10 @@ static void draw(void) { ph_fly_ready(&D.it);
      Download, My List, Trailer, Watched, Similar. All there from the start (no row that grows as things arrive) */
   { static Scroll pv; float h = 76, gap = 12, x = PAD - pv.pos, x0 = x; int hasTr = !D.gotMeta || trailer_available(D.meta, D.it.id);
     int mk = taste_mark(D.it.id); /* (Taste: this profile's mark, cycled by the pill after Watched) */
-    const char *ic[8] = { "play", "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", taste_mark_icon(mk), "collection", "similar" };
-    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[8] = { resume ? rl : T("Play"), T("Download"), T("My List"), T("Trailer"), T("Watched"), taste_mark_name(mk), T("Collection"), T("Similar") };
+    const Dl *movie = is_series() ? NULL : ph_dl_find(D.it.id, D.it.id);
+    int savedMovie = movie && movie->state == DL_DONE;
+    const char *ic[8] = { "play", savedMovie ? "ph_check" : "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", taste_mark_icon(mk), "collection", "similar" };
+    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[8] = { resume ? rl : T("Play"), savedMovie ? T("Downloaded") : T("Download"), T("My List"), T("Trailer"), T("Watched"), taste_mark_name(mk), T("Collection"), T("Similar") };
     HitFn fn[8] = { resume ? resume_act : title_play, dl_act, list_act, trailer_act, seen_act, mark_act, coll_open, similar_act };
     ph_drag(0, y - 6, SB_W, h + 12, &pv, 0); scroll_tick(&pv);
     static Tween onT[8]; static unsigned onG; if (onG != D.gen) { onG = D.gen; for (int q = 0; q < 8; q++) tween_set(&onT[q], (q == 2 && lib_has(D.it.id)) || (q == 4 && lib_is_marked_watched(&D.it)) || (q == 5 && mk != TASTE_NONE)); } /* (opened: as they are, no animation) */
@@ -368,6 +370,12 @@ static void draw(void) { ph_fly_ready(&D.it);
         if (pr > 0) { float e = pr * pr * (3 - 2 * pr), o = 4 + 3 * e; gfx_ring(x - o, y - o, w + 2 * o, h + 2 * o, h / 2 + o, 2.5f + 1.5f * e, col_alpha(ACC | 0xff000000u, 0.35f + 0.65f * e)); } }
       gfx_scale_pop(); hit_act(x, y, w, h, fn[i], 0, 0); x += w + gap; }
     pv.max = (x - x0) - gap - (SB_W - 2 * PAD); if (pv.max < 0) pv.max = 0; y += h + 28;
+    if (movie) {
+      char status[144];
+      ph_dl_label(movie, status, sizeof status);
+      text_draw(status, PAD, y - 12, F_SMALL, 700, savedMovie ? ACC3 : ACC2, 0, SB_W - 2 * PAD, ALIGN_START);
+      y += 38;
+    }
     if (best_on()) { const char *hl = T("Plays the best stream. Hold Play to choose one"); float hw = SB_W - 2 * PAD - 36; int nl = text_wrap_count(hl, hw, 2, F_TINY, 600, 0); if (nl < 1) nl = 1; float lh = text_line_height(F_TINY); /* (two lines where a language needs them: never cut) */
       icon_draw("lib_sort", PAD, y - 14, 26, TXT3); text_draw_wrapped(hl, PAD + 36, y - 14 + 13 - lh / 2.0f, hw, 2, F_TINY, 600, TXT3, 0, ALIGN_START, lh); y += 30 + (nl - 1) * lh; } }
   { static Tween da; static unsigned g; if (g != D.gen) { g = D.gen; tween_set(&da, 0); } tween_to(&da, D.it.description[0] ? 1 : 0, 0.4f, EASE_CSS_EASE); tween_tick(&da, phDt);
@@ -422,10 +430,19 @@ static void draw(void) { ph_fly_ready(&D.it);
         hit_act(0, y - 8, SB_W, rh, ep_act, k, 0);
         { float pr = 0; int st = ph_dl_state(D.it.id, e->id, &pr); float bx = SB_W - PAD - 28, by = y + 30; /* its download: a button, a ring as it comes, a tick when kept */
           float pk = press_k(bx - 34, by - 34, 68, 68); gfx_circle(bx, by, 28, WHITE_A(pk > 0 ? (int)(18 + 24 * pk) : 12));
+          if (st >= 0) {
+            char status[144];
+            ph_dl_label(ph_dl_find(D.it.id,e->id),status,sizeof status);
+            uint32_t col = st == DL_DONE ? ACC3 : st == DL_FAILED || st == DL_NOSTREAM ? RGB(239,143,138) : ACC2;
+            float width = SB_W - PAD - tx;
+            float fs = text_width(status, F_TINY, 700, 0) > width ? F_TINY-2 : F_TINY;
+            text_draw(status, tx, y + th - text_line_height(fs) - 2, fs, 700, col, 0, width, ALIGN_START);
+          }
           if (st == DL_DONE) icon_draw("ph_check", bx - 18, by - 18, 36, ACC2);
+          else if (st == DL_FAILED || st == DL_NOSTREAM) icon_draw("ph_down", bx - 18, by - 18, 36, RGB(239,143,138));
           else if (st >= 0) { gfx_ring(bx - 22, by - 22, 44, 44, 22, 3, WHITE_A(40)); for (int q = 0; q <= 30; q++) { if (q > 30 * pr) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(bx + 20.5f * sinf(an), by - 20.5f * cosf(an), 2, ACC2 | 0xff000000u); } }
           else icon_draw("ph_down", bx - 18, by - 18, 36, WHITE_A(200));
-          if (st < 0 || st == DL_FAILED) hit_act(bx - 34, by - 34, 68, 68, ep_dl, k, 0); } }
+          if (st < 0 || st == DL_FAILED || st == DL_NOSTREAM) hit_act(bx - 34, by - 34, 68, 68, ep_dl, k, 0); } }
       y += rh;
       { static float ovK[512]; static unsigned ovG; if (ovG != D.gen) { ovG = D.gen; for (int q = 0; q < 512; q++) ovK[q] = -1; } int want = e->ov[0] && !(spoil_mode() == 2 && ep_hid(k)); float *ok = k < 512 ? &ovK[k] : NULL; float kv = want;
         if (ok) { if (*ok < 0) *ok = (float)want; else *ok += (want - *ok) * fminf(1, phDt * 9); if (fabsf(*ok - want) < 0.002f) *ok = (float)want; kv = *ok; } /* (shown clear: its words open and fade in, as its still clears) */

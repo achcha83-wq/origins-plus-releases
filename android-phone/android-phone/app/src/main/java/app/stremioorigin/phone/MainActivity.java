@@ -26,6 +26,9 @@ import android.content.res.AssetManager;
 
 public class MainActivity extends SDLActivity {
     static MainActivity self;
+    public static void scheduleDownloadExpiry(long dueSeconds) {
+        DownloadExpiryJob.schedule(appCtx, dueSeconds);
+    }
     private static WifiManager.MulticastLock mcLock;
 
     @Override

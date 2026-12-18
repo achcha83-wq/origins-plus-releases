@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Persist the next offline media expiry across restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the video players on the phone (Settings > Playback > External player) -->
     <queries>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" android:mimeType="video/*" /></intent>
@@ -53,6 +55,7 @@
             </intent-filter>
         </activity>
 
+        <service android:name=".DownloadExpiryJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <!-- playing on a TV: its controls in a media notification and on the lock screen -->
         <service android:name=".CastService" android:exported="false" android:foregroundServiceType="mediaPlayback" />

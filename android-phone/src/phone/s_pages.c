@@ -171,6 +171,7 @@ static int dl_held(float x, float y, float w, float h) { if (selMode || !ph_pres
 static int dl_hold_ended(void) { return dlHoldFired == ph_last_press(); }
 /* ---- the stream in full: its poster and name, what it is at a glance (chips), then the addon's own words, the file ---- */
 static int dlInfo = -1; static Scroll dliV;
+static char infoId[SB_ID],infoVid[SB_VID];
 /* words laid into a width, broken inside a word when one is longer than the line (file names): nothing runs out */
 static int wrap_lines(const char *t, float w, int size, int weight, char out[][300], int max) { int n = 0; char cur[300] = ""; const char *p = t;
   while (*p && n < max) { const char *e = p; while (*e && *e != ' ' && *e != '\n') e++; char word[300]; snprintf(word, sizeof word, "%.*s", (int)(e - p), p);
@@ -189,12 +190,17 @@ static float info_box(float x, float y, float w, const char *head, const char *b
   for (int i = 0; i < n; i++) text_draw(L[i], x + 24, yy + i * lh, size, weight, col, 0, w - 48, ALIGN_START); gfx_clip_pop(); return h; }
 /* Play on TV: a finished download, served from the phone (its menu when held; a button on it while a TV is connected) */
 static void dl_cast_act(int i, int b) { (void)b; if (dl_hold_ended() && b != 1) return; if (b == 1) ph_sheet_close(); pplat_haptic_k(HK_TICK, 0.6f); ph_dl_cast(i); }
-static void dli_draw(float a) { const Dl *d = ph_dl_get(dlInfo); if (!d) { ph_sheet_close(); return; } float h = SB_H * 0.74f, y0 = sheet_panel(h, a), cw = SB_W - 2 * PAD;
+static void dli_draw(float a) {
+  const Dl *d = ph_dl_get(dlInfo);
+  if (!d || strcmp(infoId,d->id) || strcmp(infoVid,d->vid)) { ph_sheet_close(); return; } float h = SB_H * 0.74f, y0 = sheet_panel(h, a), cw = SB_W - 2 * PAD;
   ph_drag(0, y0 + 30, SB_W, h - 30, &dliV, 1); scroll_tick(&dliV); gfx_clip_push(0, y0 + 24, SB_W, h - 24); float y = y0 + 44 - dliV.pos;
   /* its name and episode; then boxes: the addon and its name for the stream, the stream's own lines, the file */
   int nl = text_draw_wrapped(d->name, PAD, y, cw, 2, F_H2, 800, TXT, -0.3f, ALIGN_START, 44); y += nl * 44 + 4;
   { char st[200]; char sz[32] = ""; if (d->size > 0) bytes_s((double)d->size, sz, sizeof sz); snprintf(st, sizeof st, "%s%s%s%s%s", d->ep, d->ep[0] ? "  \xc2\xb7  " : "", st_word(d->state), sz[0] ? "  \xc2\xb7  " : "", sz); text_draw(st, PAD, y, F_SMALL, 600, TXT2, 0, cw, ALIGN_START); y += 50; }
-  if (d->state == DL_DONE) { button(PAD, y, cw, 80, "ph_cast", T("Play on TV"), 1, dl_cast_act, dlInfo, 1); y += 100; }
+  if (d->state == DL_DONE) {
+    char age[144]; ph_dl_label(d,age,sizeof age);
+    text_draw(age,PAD,y,F_SMALL,700,ACC3,0,cw,ALIGN_START); y += 46;
+    button(PAD, y, cw, 80, "ph_cast", T("Play on TV"), 1, dl_cast_act, dlInfo, 1); y += 100; }
   if (!d->info[0]) { y += info_box(PAD, y, cw, NULL, T("No details kept for this download."), F_SMALL, 500, TXT2, 3, 32) + 14; }
   else { const char *p = d->info, *e1 = strchr(p, '\n'); char addon[200], rest[900]; snprintf(addon, sizeof addon, "%.*s", e1 ? (int)(e1 - p) : (int)strlen(p), p); p = e1 ? e1 + 1 : p + strlen(p);
     const char *e2 = strchr(p, '\n'); char name[400]; snprintf(name, sizeof name, "%.*s", e2 ? (int)(e2 - p) : (int)strlen(p), p); p = e2 ? e2 + 1 : p + strlen(p); snprintf(rest, sizeof rest, "%s", p);
@@ -204,7 +210,12 @@ static void dli_draw(float a) { const Dl *d = ph_dl_get(dlInfo); if (!d) { ph_sh
   if (d->file[0]) { const char *fn = strrchr(d->file, '/'); y += info_box(PAD, y, cw, T("FILE"), fn ? fn + 1 : d->file, F_SMALL, 500, TXT2, 6, 32) + 14; }
   dliV.max = y + dliV.pos - (y0 + h) + 40; if (dliV.max < 0) dliV.max = 0; gfx_clip_pop(); }
 static const PhSheet dliSheet = { dli_draw, NULL, NULL };
-static void dl_info_open(int i) { dlInfo = i; memset(&dliV, 0, sizeof dliV); ph_sheet_open(&dliSheet); }
+static void dl_info_open(int i) {
+  const Dl *d = ph_dl_get(i);
+  if (!d) return;
+  snprintf(infoId,sizeof infoId,"%s",d->id);
+  snprintf(infoVid,sizeof infoVid,"%s",d->vid);
+  dlInfo = i; memset(&dliV, 0, sizeof dliV); ph_sheet_open(&dliSheet); }
 /* a swipe left on a card or a row: it follows the finger, a tick when it is far enough, let go there it slides away and is deleted */
 static float swipe(DlRow *r, float x, float y, float w, float h) { /* (its own drag state, kept with the row: the finger's system holds on to it) */
   r->s.free = 1; r->s.max = 0; if (!selMode && !r->gone) ph_drag(x, y, w, h, &r->s, 0);
@@ -243,9 +254,12 @@ static void prog_line(DlRow *r, const Dl *dd, float x, float y, float w, int st,
   text_draw(l1, x, y, F_SMALL, 600, TXT2, 0, w, ALIGN_START); if (l2[0]) text_draw(l2, x, y + 32, F_SMALL - 1, 600, TXT3, 0, w, ALIGN_START); }
 static float dl_card(int i, float y, float ink) {
   const Dl *d = ph_dl_get(i); int n = ph_dl_count(); float x = PAD, w = SB_W - 2 * PAD; char key[260]; grp_key(d, key, sizeof key);
+  const Dl *earliest = NULL;
   int ne = d->group[0] ? grp_count(d) : 1, grp = ne > 1, emin = 9999, emax = 0;
   long long got = 0, size = 0, spd = 0; int conns = 0, cnt = 0, done = 0, run = 0, choose = 0, bad = 0, paused = 0;
   for (int j = 0; j < n; j++) { const Dl *o = ph_dl_get(j); if (grp ? !same_grp(o, d) : j != i) continue; cnt++; long long os = o->size; got += o->state == DL_DONE ? os : o->got; size += os; if (o->state == DL_RUNNING) { spd += o->speed; conns += o->conns; }
+    if (o->state == DL_DONE && o->age.finished && (!earliest || o->age.finished < earliest->age.finished))
+      earliest = o;
     done += o->state == DL_DONE || o->state == DL_INPACK; run += o->state == DL_RUNNING || o->state == DL_QUEUED; choose += o->state == DL_CHOOSING; bad += o->state == DL_NOSTREAM || o->state == DL_FAILED; paused += o->state == DL_PAUSED;
     const char *c = strrchr(o->vid, ':'); int e = c ? atoi(c + 1) : 0; if (e < emin) emin = e; if (e > emax) emax = e; }
   DlRow *R = dr(grp ? key : d->vid); int st = grp ? (done == cnt ? DL_DONE : run ? DL_RUNNING : choose ? DL_CHOOSING : paused ? DL_PAUSED : bad ? DL_FAILED : DL_PAUSED) : d->state;
@@ -270,11 +284,18 @@ static float dl_card(int i, float y, float ink) {
     char sub[200], c1[16]; if (grp) { snprintf(c1, sizeof c1, "%d", cnt); char r1[16], r2[16]; snprintf(r1, sizeof r1, "%d", emin); snprintf(r2, sizeof r2, "%d", emax);
       if (cg) snprintf(sub, sizeof sub, "%s", T1("{n} films", "n", c1)); else snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", d->group, emax - emin + 1 == ne && emin > 0 ? T2("Episodes {a}\xe2\x80\x93{b}", "a", r1, "b", r2) : T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s", d->ep);
     if (sub[0]) text_draw(sub, tx, y + 26 + nl * 34, F_SMALL, 600, TXT2, 0, tw, ALIGN_START);
-    const char *stw; char sw[96]; if (grp) { char c2[16]; snprintf(c1, sizeof c1, "%d", done); snprintf(c2, sizeof c2, "%d", cnt); if (done == cnt) stw = T("Downloaded"); else if (choose) stw = T("Finding streams"); else if (run) { snprintf(sw, sizeof sw, "%s", T2("Downloading  {a} of {b}", "a", c1, "b", c2)); stw = sw; } else if (bad) stw = T("Some have no stream: open to try again"); else stw = T("Paused"); } else stw = ph_dl_wait_word(d) ? ph_dl_wait_word(d) : st_word(st);
+    const char *stw; char sw[96]; if (grp) { char c2[16]; snprintf(c1, sizeof c1, "%d", done); snprintf(c2, sizeof c2, "%d", cnt); if (done == cnt) stw = T("Downloaded"); else if (choose) stw = T("Finding streams"); else if (run) { snprintf(sw, sizeof sw, "%s", T2("Downloading  {a} of {b}", "a", c1, "b", c2)); stw = sw; } else if (bad) { snprintf(sw,sizeof sw,"%d/%d %s · %s",done,cnt,T("saved"),T("Retry failed items")); stw = sw; } else stw = T("Paused"); } else stw = ph_dl_wait_word(d) ? ph_dl_wait_word(d) : st_word(st);
+    if (!grp && st == DL_DONE) { ph_dl_label(d,sw,sizeof sw); stw = sw; }
+    if (grp && st == DL_DONE && earliest) {
+      int days = dl_days_left(earliest->age,time(NULL));
+      snprintf(sw,sizeof sw,"%s · %s %d %s",T("Downloaded"),T("First expiry in"),days,days == 1 ? T("day") : T("days"));
+      stw = sw;
+    }
     int warm = st == DL_CHOOSING; uint32_t scol = st == DL_FAILED || st == DL_NOSTREAM ? RGB(0xef, 0x8f, 0x8a) : st == DL_RUNNING ? ACC2 : st == DL_DONE ? ACC3 : TXT2;
     { float sy0 = y + h - 118, pc = R->size > 0 && st != DL_DONE ? 100.0f * R->got / R->size : -1; char sl[140]; if (pc >= 0 && !grp) snprintf(sl, sizeof sl, "%s  \xc2\xb7  %d%%", stw, (int)pc); else snprintf(sl, sizeof sl, "%s", stw); /* its state, plain to see: a dot of its colour, the word, how far */
       if (warm) spinner(tx + 9, sy0 + text_line_height(F_SMALL) / 2.0f, 9); else gfx_circle(tx + 7, sy0 + text_line_height(F_SMALL) / 2.0f, 6, scol | 0xff000000u);
-      text_draw(sl, tx + 24, sy0, F_SMALL, 800, scol, 0, tw + 40, ALIGN_START); }
+      int font = st == DL_DONE && text_width(sl,F_SMALL,800,0) > tw-18 ? F_TINY : F_SMALL;
+      text_draw(sl, tx + 24, sy0, font, 800, scol, 0, st == DL_DONE ? tw-18 : tw+40, ALIGN_START); }
     prog_line(R, grp ? NULL : d, tx, y + h - 80, tw + 60, st, 0);
     float pr = R->size > 0 ? (float)((double)R->got / R->size) : 0; tween_to(&R->bar, pr, 1.0f, EASE_CSS_EASE); tween_tick(&R->bar, phDt); /* (eased across each second's reading: smooth, never racing) */
     tween_to(&R->paused, st == DL_RUNNING || st == DL_CHOOSING || st == DL_DONE ? 0 : 1, 0.3f, EASE_CSS_EASE); tween_tick(&R->paused, phDt);
@@ -297,7 +318,15 @@ static float dl_card(int i, float y, float ink) {
         int ep = is_sel(o); gfx_rrect(rx, ry, rw, rh, 18, ep && selMode ? col_alpha(ACC, 0.22f) : WHITE_A(8)); float ppk = press_k(rx, ry, rw, rh); if (ppk > 0 && esx < 2) gfx_rrect(rx, ry, rw, rh, 18, WHITE_A((int)(14 * ppk)));
         float ex0 = rx + 24 + inset; if (sk > 0.01f) { float cx = rx + 16 + 22 * sk, cy = ry + rh / 2; gfx_opacity_push(sk); gfx_ring(cx - 13, cy - 13, 26, 26, 13, 2, ep ? ACC2 : WHITE_A(110)); if (ep) gfx_circle(cx, cy, 13, ACC2 | 0xff000000u); gfx_opacity_pop(); }
         rowEta[0] = 0;
-        { const char *w2 = ph_dl_wait_word(o) ? ph_dl_wait_word(o) : st_word(o->state); float tw2 = text_draw(w2, ex0, ry + 50, F_TINY, 700, o->state == DL_NOSTREAM || o->state == DL_FAILED ? RGB(0xef, 0x8f, 0x8a) : o->state == DL_RUNNING ? ACC2 : TXT3, 0, rw * 0.5f, ALIGN_START);
+        if (o->state == DL_DONE || o->state == DL_INPACK || o->state == DL_RUNNING || o->state == DL_PAUSED) {
+          char status[144]; ph_dl_label(o,status,sizeof status);
+          float width = rx+rw-155-ex0;
+          if (o->state == DL_RUNNING || o->state == DL_PAUSED) {
+            float labelWidth = text_width(status,F_TINY,700,0);
+            if (width-labelWidth > 148) prog_line(E,o,ex0+labelWidth+18,ry+50,width-labelWidth-18,o->state,1);
+          }
+          text_draw(status,ex0,ry+50,F_TINY,700,ACC3,0,width,ALIGN_START);
+        } else { const char *w2 = ph_dl_wait_word(o) ? ph_dl_wait_word(o) : st_word(o->state); float tw2 = text_draw(w2, ex0, ry + 50, F_TINY, 700, o->state == DL_NOSTREAM || o->state == DL_FAILED ? RGB(0xef, 0x8f, 0x8a) : o->state == DL_RUNNING ? ACC2 : TXT3, 0, rw * 0.5f, ALIGN_START);
           if (E->size > 0) { text_draw("\xc2\xb7", ex0 + tw2 + 10, ry + 50, F_TINY, 700, TXT3, 0, 0, ALIGN_START); prog_line(E, o, ex0 + tw2 + 24, ry + 50, rx + rw - 160 - (ex0 + tw2 + 24), o->state, 1); } }
         { float ew = rowEta[0] ? text_width(rowEta, F_TINY, 600, 0) + 16 : 0, right = rx + rw - 164; /* its name, and across from it its time left (clear of its ring) */
           if (rowEta[0]) text_draw(rowEta, right, ry + 14 + (text_line_height(F_SMALL + 1) - text_line_height(F_TINY)) / 2.0f, F_TINY, 600, TXT3, 0, 0, ALIGN_END);
@@ -339,7 +368,11 @@ static void dl_draw(void) {
   if (!n) { float cy = INS_T + 88 + (SB_H - INS_T - 88 - INS_B - BAR_H) * 0.38f - dlV.pos;
     { float t = (float)app_now(), bob = sinf(t * 2.2f) * 8, pul = 1 + 0.04f * sinf(t * 2.2f + 1); gfx_circle(SB_W / 2, cy, 84 * pul, col_alpha(ACC, 0.22f)); gfx_ring(SB_W / 2 - 84 * pul, cy - 84 * pul, 168 * pul, 168 * pul, 84 * pul, 1.5f, col_alpha(ACC2 | 0xff000000u, 0.4f)); icon_draw("ph_down", SB_W / 2 - 42, cy - 42 + bob, 84, ACC3); }
     text_draw(T("Nothing downloaded yet"), SB_W / 2, cy + 128, F_H2 - 2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER);
-    text_draw_wrapped(T("Use Download on a film or an episode: it plays here without a connection."), SB_W / 2, cy + 190, SB_W - 2 * PAD - 40, 4, F_BODY, 500, TXT2, 0, ALIGN_CENTER, 34); y = cy + 300; }
+    text_draw_wrapped(T("Download a movie or episode to watch offline. Downloads are deleted after 30 days."), SB_W / 2, cy + 190, SB_W - 2 * PAD - 40, 4, F_BODY, 500, TXT2, 0, ALIGN_CENTER, 34); y = cy + 300; }
+  if (n) {
+    text_draw(T("Downloads are deleted 30 days after completion."), PAD, y, F_TINY, 600, TXT2, 0, SB_W - 2*PAD, ALIGN_START);
+    y += 44;
+  }
   int shown = 0;
   for (int i = 0; i < n; i++) { const Dl *d = ph_dl_get(i); if (d->group[0] && grp_count(d) > 1) { int first = 1; for (int j = 0; j < i; j++) if (same_grp(ph_dl_get(j), d)) first = 0; if (!first) continue; } /* a season: one card */
     float ink = clampf((float)((app_now() - dlIn - 0.05 - shown * 0.06) / 0.4), 0, 1); ink = 1 - (1 - ink) * (1 - ink) * (1 - ink); shown++;

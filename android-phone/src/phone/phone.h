@@ -93,8 +93,9 @@ enum { HK_TICK = 1, HK_POP = 2, HK_CLICK = 3, HK_THUD = 4, HK_PICK = 5 };
 void pplat_haptic_k(int kind, float s);
 void ph_hold_feel(float prog);
 /* downloads (downloads.c) */
+#include "phone/download_age.h"
 enum { DL_QUEUED, DL_RUNNING, DL_DONE, DL_FAILED, DL_PAUSED, DL_CHOOSING, DL_NOSTREAM, DL_INPACK }; /* CHOOSING: its stream being found; INPACK: its file is another one's (a season pack) */
-typedef struct { char id[SB_ID], type[16], vid[SB_VID], name[256], ep[200], poster[512], bg[512], url[SB_URL_MAX], file[600], group[160], gid[48]; long long size, got, speed; int state, conns; double userAt; char info[900]; int held, wifi, seq; long long rg[24][2]; int nrg; } Dl; /* rg: the parts of the file it has (a torrent: from anywhere, the film reading ahead adds its own) */ /* seq: downloaded in order (one connection): playable from the phone while it comes */ /* wifi: 1 waits for Wi-Fi, 2 held while the user is asked */ /* gid: the engine's task; speed (bytes a second), conns: now, not kept; userAt: when paused or resumed by hand (the engine catches up); info: the stream as its addon described it */
+typedef struct { char id[SB_ID], type[16], vid[SB_VID], name[256], ep[200], poster[512], bg[512], url[SB_URL_MAX], file[600], group[160], gid[48]; long long size, got, speed; int state, conns; double userAt; char info[900]; int held, wifi, seq; long long rg[24][2]; int nrg; DlAge age; } Dl; /* rg: the parts of the file it has (a torrent: from anywhere, the film reading ahead adds its own) */ /* seq: downloaded in order (one connection): playable from the phone while it comes */ /* wifi: 1 waits for Wi-Fi, 2 held while the user is asked */ /* gid: the engine's task; speed (bytes a second), conns: now, not kept; userAt: when paused or resumed by hand (the engine catches up); info: the stream as its addon described it */
 void ph_download(const Item *it, const char *vid, const char *ep);   /* as Play: the best fit at once when on, else the streams */
 void ph_fly_ready(const Item *it); /* the flying bubble's poster made ahead (where Library or Download can be tapped) */
 void ph_dl_add(const Item *it, const char *vid, const char *ep, const Stream *s);
@@ -110,6 +111,8 @@ const char *ph_dl_group_name(const Dl *d); /* a group's shown name (a collection
 int ph_dl_group_is_coll(const Dl *d);
 int  ph_dl_choosing(int *done, int *total, int *finished); /* a series: the sheet to pick seasons and episodes */
 int  ph_dl_count(void); const Dl *ph_dl_get(int i); int ph_dl_active(void);
+const Dl *ph_dl_find(const char *id, const char *vid);
+void ph_dl_label(const Dl *d, char *out, size_t cap);
 int  ph_dl_state(const char *id, const char *vid, float *prog);     /* -1 none, else DL_* */
 void ph_dl_retry(int i); void ph_dl_tick(void); void ph_dl_remove(int i); void ph_dl_pause(int i); void ph_dl_play(int i); int ph_dl_cast(int i); /* (Play on TV: served from the phone) */
 void ph_streams_download(const Item *it, const char *vid, const char *ep); /* the streams sheet, a pick downloads */
