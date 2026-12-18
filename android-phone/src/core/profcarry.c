@@ -49,8 +49,10 @@ int profcarry_ours(const char *id) {
   if (!id) return 0; if (!strncmp(id, old_prefix(), 7)) return 1;
   if (!sbx_on() || strlen(id) != 24 || !keys_for_account()) return 0;
   pthread_mutex_lock(&kmu); int r = sbx_is_ours(id); pthread_mutex_unlock(&kmu); return r; }
+#ifndef SB_PHONE
 static void iso_now(char *o, size_t cap) { time_t t = time(NULL); struct tm tm; gmtime_r(&t, &tm); strftime(o, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm); }
 
+#endif
 /* ---- the codec: a complete library item around the sealed text ---- */
 static cJSON *shell(const char *id, const char *text, const char *iso) {
   cJSON *it = cJSON_CreateObject(); cJSON_AddStringToObject(it, "_id", id); cJSON_AddStringToObject(it, "name", text ? text : ""); cJSON_AddStringToObject(it, "type", "other");
@@ -68,6 +70,9 @@ cJSON *carry_unwrap(const cJSON *item, char *name, size_t cap) {
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "_id"), *n = cJSON_GetObjectItemCaseSensitive(item, "name");
   if (name && cap) name[0] = 0; if (!cJSON_IsString(id) || !cJSON_IsString(n) || !n->valuestring[0]) return NULL;
   pthread_mutex_lock(&kmu); cJSON *v = sbx_open(id->valuestring, n->valuestring, name, cap); pthread_mutex_unlock(&kmu); return v; }
+#ifdef SB_PHONE
+#include "profilepull.inc"
+#else
 /* an entry from before the seal: plain JSON under "origin:<name>" */
 static cJSON *old_unwrap(const cJSON *item, char *name, size_t cap) {
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "_id"), *n = cJSON_GetObjectItemCaseSensitive(item, "name");
@@ -189,3 +194,5 @@ void profcarry_lib_changed(const cJSON *item) {
   if (!profcarry_on() || !store_person_on()) return; const cJSON *tid = cJSON_GetObjectItemCaseSensitive(item, "_id"); if (!cJSON_IsString(tid) || sb_hidden_id(tid->valuestring) || strlen(tid->valuestring) >= 100) return;
   char nm[200], iso[40]; snprintf(nm, sizeof nm, "%s%s:%s", nm_lib(), profiles_active(), tid->valuestring); iso_now(iso, sizeof iso);
   cJSON *w = cJSON_CreateArray(); add_write(w, nm, item, iso); submit(1, w); }
+
+#endif /* SB_PHONE */

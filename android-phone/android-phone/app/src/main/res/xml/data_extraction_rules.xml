@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="xtream.json" />
+        <exclude domain="file" path="profile-sync" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="xtream.json" />
+        <exclude domain="file" path="profile-sync" />
     </device-transfer>
 </data-extraction-rules>

@@ -41,6 +41,14 @@ static const int NGEN = 0;
 static uint8_t localSecret[32], accountHash[32];
 static int localOn, testOn;
 void sbx_test_secret(const uint8_t s[32]) { memcpy(localSecret, s, 32); testOn = 1; }
+int sbx_pair_secret(const char *account, uint8_t out[32]) {
+  if (!localOn || !account || !*account || !out) return 0;
+  uint8_t hash[32];
+  sbc_sha256(account, strlen(account), hash);
+  if (memcmp(hash, accountHash, sizeof hash)) return 0;
+  memcpy(out, localSecret, 32);
+  return 1;
+}
 int sbx_local(void) { return localOn; }
 int sbx_on(void) { return localOn || testOn || NGEN > 0; }
 static int gens(void) { return (localOn || testOn) ? 1 : NGEN; }

@@ -21,4 +21,15 @@ void   profcarry_seen(const char *id, double mtimeMs);
 void   profcarry_fetch(void);                    /* the newer ones asked for, then merged (core/profsync.c) */
 void   profcarry_tick(void);                     /* each frame: the list and the preferences pushed 3 s after a change */
 void   profcarry_lib_changed(const cJSON *item); /* an extra profile's library item changed: sent when main's would be (once a minute, pause, close, end) */
+#ifdef SB_PHONE
+#include <stdint.h>
+enum { CLOUD_IDLE, CLOUD_BUSY, CLOUD_OK, CLOUD_NETWORK, CLOUD_INCOMPLETE, CLOUD_STORAGE };
+int profcloud_status(void);
+int profcloud_paired(void);
+void profcloud_pull(void);
+void profcloud_adopt(const uint8_t secret[32]);
+int profcloud_offer(void);
+void profcloud_signin(int automatic);
+int profcloud_auto(void);
+#endif
 #endif

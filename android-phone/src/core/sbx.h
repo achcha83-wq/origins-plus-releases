@@ -11,7 +11,14 @@
 #include <stdint.h>
 #include "cJSON.h"
 
-int    sbx_on(void);                               /* a secret is built in */
+/* A paired Mac or LG can load an account-bound key from local app storage.
+   No profile key or account data is needed in a distributed package. */
+int    sbx_load_local(const char *dir);
+int    sbx_local(void);
+void   sbx_forget_local(void);
+int    sbx_candidate(const char *account, const uint8_t secret[32]);
+int    sbx_commit_local(const char *dir);
+int    sbx_on(void);
 int    sbx_account(const char *acctId);           /* the keys for this account (again only when it changes); 0: none */
 void   sbx_id(const char *name, char out[25]);     /* an entry's id for a name (newest generation) */
 int    sbx_is_ours(const char *id);                /* one of this account's entries (any generation) */

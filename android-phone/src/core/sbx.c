@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #define NSTEP 7
 static const size_t STEPS[NSTEP] = { 256, 512, 1024, 2048, 4096, 8192, 16384 };
@@ -35,10 +38,51 @@ static const int NGEN = SBX_GEN > MAXG ? MAXG : SBX_GEN;
 #else
 static const int NGEN = 0;
 #endif
-static uint8_t testSecret[32]; static int testOn;
-void sbx_test_secret(const uint8_t s[32]) { memcpy(testSecret, s, 32); testOn = 1; }
-int sbx_on(void) { return testOn || NGEN > 0; }
-static int gens(void) { return testOn ? 1 : NGEN; }
+static uint8_t localSecret[32], accountHash[32];
+static int localOn, testOn;
+void sbx_test_secret(const uint8_t s[32]) { memcpy(localSecret, s, 32); testOn = 1; }
+int sbx_local(void) { return localOn; }
+int sbx_on(void) { return localOn || testOn || NGEN > 0; }
+static int gens(void) { return (localOn || testOn) ? 1 : NGEN; }
+
+/* Called once, before the sync worker starts. OPK1 | SHA256(account id) | 32 random bytes.
+   A key provisioned to LG by Dev Manager arrives group-readable. Claim it in
+   the app sandbox with a new owner-only file before allowing account sync. */
+int sbx_load_local(const char *dir) {
+  if (!dir || !*dir || localOn || testOn || NGEN) return 0;
+  char path[1200];
+  if (snprintf(path, sizeof path, "%s/profile-sync.key", dir) >= (int)sizeof path) return 0;
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) return 0;
+  struct stat st;
+  uint8_t data[68] = {0};
+  int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size == sizeof data &&
+           read(fd, data, sizeof data) == sizeof data && !memcmp(data, "OPK1", 4);
+  close(fd);
+#ifdef SB_WEBOS
+  if (ok && st.st_uid != geteuid()) {
+    ok = 0;
+    if ((st.st_mode & 0777) == 0640 && st.st_gid == getegid()) {
+      char tmp[1220];
+      snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+      int out = mkstemp(tmp);
+      if (out >= 0) {
+        int saved = !fchmod(out, 0600) && write(out, data, sizeof data) == sizeof data && !fsync(out);
+        if (!close(out) && saved && !rename(tmp, path)) ok = 1;
+        else unlink(tmp);
+      }
+    }
+  } else
+#endif
+  if (ok) ok = st.st_uid == geteuid() && !(st.st_mode & 0077);
+  if (ok) {
+    memcpy(accountHash, data + 4, 32);
+    memcpy(localSecret, data + 36, 32);
+    localOn = 1;
+  }
+  wipe(data, sizeof data);
+  return ok;
+}
 
 typedef struct { uint8_t s[32], i[32]; } Keys;
 static Keys K[MAXG]; static char curAcct[80]; static int haveKeys;
@@ -47,7 +91,7 @@ static const uint8_t LS[] = { 0x9e, 0x31, 0x07, 0xc2, 0x5d }, LI[] = { 0x9e, 0x3
 
 static void derive(int g, const char *a, Keys *k) {
   uint8_t sec[32], prk[32];
-  if (testOn) memcpy(sec, testSecret, 32);
+  if (localOn || testOn) memcpy(sec, localSecret, 32);
 #if SBX_GEN > 0
   else { const unsigned char (*r)[32] = SBX_R[g]; for (int i = 0; i < 32; i++) { unsigned x = SBX_T[r[0][i]]; x ^= r[2][i]; x ^= SBX_T[r[1][i]]; sec[i] = (uint8_t)x; } }
 #endif
@@ -61,10 +105,43 @@ static void derive(int g, const char *a, Keys *k) {
 /* ids already looked at: 0 unknown, 1 ours, 2 not ours */
 #define NSEEN 512
 static struct { char id[25]; uint8_t v; } seen[NSEEN]; static int seenAt;
+void sbx_forget_local(void) {
+  wipe(localSecret, sizeof localSecret); wipe(accountHash, sizeof accountHash);
+  wipe(K, sizeof K); wipe(curAcct, sizeof curAcct); wipe(seen, sizeof seen);
+  localOn = haveKeys = seenAt = 0;
+}
+int sbx_candidate(const char *account, const uint8_t secret[32]) {
+  if (sbx_on() || !account || !*account || !secret) return 0;
+  sbc_sha256(account, strlen(account), accountHash);
+  memcpy(localSecret, secret, 32);
+  localOn = 1;
+  if (sbx_account(account)) return 1;
+  sbx_forget_local();
+  return 0;
+}
+/* Only after opening this account's cloud snapshot. Never replace a key. */
+int sbx_commit_local(const char *dir) {
+  char path[1200], tmp[1220];
+  if (!localOn || !haveKeys || !dir || !*dir ||
+      snprintf(path, sizeof path, "%s/profile-sync.key", dir) >= (int)sizeof path) return 0;
+  snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+  int fd = mkstemp(tmp);
+  if (fd < 0) return 0;
+  int ok = !fchmod(fd, 0600) && write(fd, "OPK1", 4) == 4 &&
+           write(fd, accountHash, 32) == 32 && write(fd, localSecret, 32) == 32 && !fsync(fd);
+  if (close(fd) || !ok || rename(tmp, path)) { unlink(tmp); return 0; }
+  return 1;
+}
 int sbx_account(const char *a) {
   if (!sbx_on() || !a || !*a || strlen(a) >= sizeof curAcct) { haveKeys = 0; return 0; }
   if (haveKeys && !strcmp(a, curAcct)) return 1;
   wipe(K, sizeof K); memset(seen, 0, sizeof seen);
+  haveKeys = 0;
+  if (localOn) {
+    uint8_t digest[32];
+    sbc_sha256(a, strlen(a), digest);
+    if (memcmp(digest, accountHash, sizeof digest)) return 0;
+  }
   for (int g = 0; g < gens(); g++) derive(g, a, &K[g]);
   snprintf(curAcct, sizeof curAcct, "%s", a); haveKeys = 1; return 1; }
 

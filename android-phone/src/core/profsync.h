@@ -34,4 +34,5 @@ int    profsync_plib_take(const char *id, const cJSON *items); /* the newer of e
 cJSON *profsync_set_meta(const char *id);
 cJSON *profsync_set_items(const char *id, const cJSON *remoteMeta); /* NULL: nothing the other side lacks */
 int    profsync_set_take(const char *id, const cJSON *items);       /* how many entries changed here */
+int profsync_restore_bundle(const char *id, const cJSON *bundle);
 #endif

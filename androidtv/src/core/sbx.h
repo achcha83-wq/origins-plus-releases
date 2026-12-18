@@ -15,6 +15,7 @@
    No profile key or account data is needed in a distributed package. */
 int    sbx_load_local(const char *dir);
 int    sbx_local(void);
+int    sbx_pair_secret(const char *account, uint8_t out[32]);
 int    sbx_on(void);
 int    sbx_account(const char *acctId);           /* the keys for this account (again only when it changes); 0: none */
 void   sbx_id(const char *name, char out[25]);     /* an entry's id for a name (newest generation) */

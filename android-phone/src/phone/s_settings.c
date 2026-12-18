@@ -544,9 +544,20 @@ static float rows_page(float y) {
   arYOk = 1;
   return arTop + arN * AR_UH + 30; }
 
+#include "accountsync.inc"
+
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
       if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
+      if (in) {
+        y += head(y, T("Account")); grp(y, 2);
+        rowSubOk = 1;
+        act_row(y, "st_user", TINT_BLUE, T("Sync from cloud"),
+                T(profcloud_auto() ? "Profiles and settings · Automatic" : "Profiles and settings"), sync_action, 0); y += RH;
+        rowSubOk = 1;
+        act_row(y, "st_link", TINT_PURPLE, T("Sync IPTV login"), T("From your Mac or TV over Wi-Fi"), sync_action, 1);
+        y = grp_end();
+      }
       y += head(y, T("Watch")); grp(y, 2);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
       nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y = grp_end();

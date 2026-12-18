@@ -159,6 +159,8 @@ void  ph_native_field_frame(void);           /* each frame: a field not drawn la
 float poster_grid(const ItemList *l, float y, HitFn focus, int tag, int focusedIdx);
 void  section_title(const char *t, float x, float y);
 void  switch_draw(float x, float y, int on);
+void  ph_sync_signed_in(int cloud, int iptv);
+void  ph_cloud_offer(void);
 void  meta_line_draw(const Item *it, float x, float y, int px, uint32_t color);
 void  text_backspace(char *s);
 

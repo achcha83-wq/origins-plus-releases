@@ -43,6 +43,7 @@ info=dict(CFBundleIdentifier='app.originsplus.mac',CFBundleExecutable='Origins+'
           CFBundleShortVersionString=version,CFBundleVersion=version,
           CFBundleInfoDictionaryVersion='6.0',CFBundlePackageType='APPL',
           LSApplicationCategoryType='public.app-category.entertainment',
+          NSLocalNetworkUsageDescription='Origins+ uses your local network to approve profile sync and send IPTV logins to Android devices you choose.',
           NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',
           LSMinimumSystemVersion='26.0', NSAppTransportSecurity={'NSAllowsArbitraryLoadsForMedia': True})
 (dst/'Info.plist').write_bytes(plistlib.dumps(info))

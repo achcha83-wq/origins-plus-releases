@@ -397,10 +397,12 @@ static void send_json(cJSON *m) { if (!m) return; char *s = cJSON_PrintUnformatt
 /* the phone switched who is watching: a TV that says "profiles" switches too, its own way (the face, the chime), so
    phone and TV stay one person; only on a switch, never on connecting (connecting never changes the TV by itself) */
 void cast_profile_switched(const char *id) { if (!id || !*id || !tv_prof()) return; cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "t", "pswitch"); cJSON_AddStringToObject(o, "id", id); send_json(o); fprintf(stderr, "[cast] the TV told: who is watching is now %s\n", id); }
-static void prof_all(int list) { if (!tv_prof() || !profiles_on()) return; if (list) send_json(profsync_message());
+#include "core/profcarry.h"
+static void prof_all(int list) { if (profcarry_on()) return; if (!tv_prof() || !profiles_on()) return; if (list) send_json(profsync_message());
   for (int i = 0; i < profiles_count(); i++) { const Profile *p = profiles_at(i); send_json(profsync_set_meta(p->id)); if (strcmp(p->id, PROF_MAIN)) send_json(profsync_plib_meta(p->id)); } }
 static void prof_inbox(void) { char *q[64]; int n; pthread_mutex_lock(&mu); n = pinN; memcpy(q, pinQ, sizeof(char *) * (size_t)n); pinN = 0; pthread_mutex_unlock(&mu);
   for (int i = 0; i < n; i++) { cJSON *j = cJSON_Parse(q[i]); free(q[i]); if (!j) continue; const char *t = js_str(j, "t", ""), *id = js_str(j, "id", "");
+    if (profcarry_on()) { cJSON_Delete(j); continue; } /* Cloud is authoritative. */
     if (!strcmp(t, "profiles")) { int rep = 0; int ch = profsync_take(j, &rep); if (ch > 0) { fprintf(stderr, "[cast] profiles from the TV: %d changed\n", ch); whos_person_refresh(); } if (rep) send_json(profsync_message()); }
     else if (!strcmp(t, "plib") && profsync_lib_ok(id)) send_json(profsync_plib_items(id, cJSON_GetObjectItemCaseSensitive(j, "meta")));
     else if (!strcmp(t, "plibitems") && profsync_lib_ok(id)) { const cJSON *it = cJSON_GetObjectItemCaseSensitive(j, "items"); int ch = profsync_plib_take(id, it); if (ch > 0) app_refresh_boards(); if (cJSON_GetArraySize(it) >= 50) send_json(profsync_plib_meta(id)); } /* (a full step: the next one asked for) */
@@ -496,7 +498,7 @@ static char *follow_json(int which) { cJSON *o = cJSON_CreateObject();
   if (!which) { cJSON_AddStringToObject(o, "t", "account"); const char *ak = sb_auth_key(); cJSON_AddStringToObject(o, "authKey", ak ? ak : ""); const cJSON *u = store_node("user"); cJSON_AddItemToObject(o, "user", u ? cJSON_Duplicate(u, 1) : cJSON_CreateObject()); }
   else { cJSON_AddStringToObject(o, "t", "settings"); cJSON *p = cJSON_AddObjectToObject(o, "prefs"); for (size_t i = 0; i < sizeof PREFS / sizeof *PREFS; i++) { const char *v = store_get(PREFS[i], NULL); if (v) cJSON_AddStringToObject(p, PREFS[i], v); } }
   char *s = cJSON_PrintUnformatted(o); cJSON_Delete(o); return s; }
-static void follow_tick(int justReady) { static unsigned lastA, lastS; static double at; if (!cast_connected()) { lastA = lastS = 0; return; } if (!justReady && now_s() - at < 2) return; at = now_s();
+static void follow_tick(int justReady) { if (profcarry_on()) return; static unsigned lastA, lastS; static double at; if (!cast_connected()) { lastA = lastS = 0; return; } if (!justReady && now_s() - at < 2) return; at = now_s();
   for (int w = 0; w < 2; w++) { if (w == 1 && profiles_on() && !profiles_is_main()) continue; /* (another profile in use here: its preferences are not the TV's main's; they travel in its own bundle) */ char *s = follow_json(w); if (!s) continue; unsigned h = 2166136261u; for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u; unsigned *last = w ? &lastS : &lastA; if (h != *last) { *last = h; cx_send(s); } free(s); } }
 /* best stream on: found by the TV itself, for what it can play (its codecs, HDR, its addons as it has them); a TV that
    cannot yet: chosen on the phone and sent (its remote shows it being found either way) */
