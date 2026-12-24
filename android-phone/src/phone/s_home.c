@@ -28,7 +28,7 @@ float ph_live_row(float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx); 
 typedef struct { CatalogDef def; ItemList list; int got; Scroll s; int retries; double retryAt; int skipAt, skipAlt, more, paging; double pageAt; } HRow; /* skipAt..pageAt: the catalog's further pages, asked as the row is scrolled near its end (as the TVs') */ /* retryAt: no answer, asked again then (8, 20, 45 s) */
 typedef struct { HRow rows[MAXR]; int n; ItemList cw, up; Scroll cws, ups, v; unsigned lib, gen; int filter, fr, fi; float lastY[MAXR + 2]; int heroRow; Timer1 in; Timer1 sw; int swDir; double loadAt; int waitTold; int ord[MAXR + 4], nord; unsigned ordKey; } Board; /* ord: the rows in the person's order (-2 Continue Watching, -5 Live TV, -4 Upcoming, i a catalog's row), hidden ones out */
 static Board B[2]; /* Home, Discover */
-static unsigned homeRevision;
+static unsigned homeRevision, cwRevision;
 unsigned ph_home_revision(void) { return homeRevision; }
 int ph_home_catalogues(const ItemList **rows, int cap) {
   const Board *b = &B[0];
@@ -137,7 +137,7 @@ int ph_home_slot_items(int kind, const char *key, const Item **items) { Board *b
   if (kind == 4) { extern int ph_foryou_items(const Item **); return ph_foryou_items(items); }
   for (int i = 0; i < b->n; i++) { char k[80]; snprintf(k, sizeof k, "c:%.76s", b->rows[i].def.key[0] ? b->rows[i].def.key : b->rows[i].def.url); if (!strcmp(k, key)) { *items = b->rows[i].list.items; return b->rows[i].list.n; } }
   return 0; }
-static void lib_rows(Board *b) { if (b == B) homeRevision++; itemlist_clear(&b->cw); lib_cw_items(&b->cw); itemlist_clear(&b->up); notify_upcoming(&b->up); b->lib = lib_version(); } /* Continue Watching (new episodes too) and Upcoming: from the library */
+static void lib_rows(Board *b) { if (b == B) { homeRevision++; cwRevision++; } itemlist_clear(&b->cw); lib_cw_items(&b->cw); itemlist_clear(&b->up); notify_upcoming(&b->up); b->lib = lib_version(); } /* Continue Watching (new episodes too) and Upcoming: from the library */
 
 static void got_row(ItemList *l, int cached, void *ud) { (void)cached; unsigned tag = (unsigned)(uintptr_t)ud; Board *b = &B[tag >> 24]; int i = (tag >> 8) & 255; if ((tag & 255) != (b->gen & 255) || i >= b->n || !l) { if (l) itemlist_free(l); return; }
   HRow *r = &b->rows[i]; if (getenv("SB_HOMEDBG")) fprintf(stderr, "[home] %s: %d titles came (total %d, skip %d)\n", r->def.title, l->n, l->total, r->def.skip); /* (development) */ if (l->n > 0) taste_hide_list(l); /* (Not for me: out of every row, as the TVs') */ if (!l->n && l->total < 0 && !r->list.n && r->retries < 3) { static const double W[3] = { 8, 20, 45 }; r->retryAt = app_now() + W[r->retries]; r->retries++; itemlist_free(l); fprintf(stderr, "[home] %s: no answer, asked again in %.0f s\n", r->def.title, W[r->retries - 1]); return; } /* (an addon that makes its lists on demand: a slow first answer is not the end of the row) */
@@ -238,8 +238,8 @@ static void draw(void) {
   int waiting = 0;
   for (int oi = 0; oi < b->nord; oi++) { int o = b->ord[oi];
     if (o == -2) { /* Continue Watching, always: with Series or Films picked, only that kind */
-      static ItemList cwF; static int fKey = -1, fN = -1; static const Item *fP;
-      if (fKey != b->filter || fN != b->cw.n || fP != b->cw.items) { fKey = b->filter; fN = b->cw.n; fP = b->cw.items; itemlist_clear(&cwF); cwF.items = calloc(b->cw.n ? b->cw.n : 1, sizeof(Item)); cwF.n = 0;
+      static ItemList cwF; static int fKey = -1; static unsigned revision;
+      if (fKey != b->filter || revision != cwRevision) { fKey = b->filter; revision = cwRevision; itemlist_clear(&cwF); cwF.items = calloc(b->cw.n ? b->cw.n : 1, sizeof(Item)); cwF.n = 0;
         for (int i = 0; i < b->cw.n; i++) if (b->filter == 0 || !strcmp(b->cw.items[i].type, b->filter == 1 ? "series" : "movie")) cwF.items[cwF.n++] = b->cw.items[i]; }
       { static float cwK = -1; if (cwF.n > 0) b->lastY[0] = y + b->v.pos; y += row_draw_k(T("Continue Watching"), b->filter ? &cwF : &b->cw, 1, y, &b->cws, -2, focus, b->fr == -2 ? b->fi : -1, &cwK); } continue; }
     if (o == -6) { extern float ph_foryou_row(float, HitFn, int, int, int); if (b == &B[0] && SB_TASTE_ROW) y += ph_foryou_row(y, focus, -6, b->fr == -6 ? b->fi : -1, b->filter); continue; } /* For you: Taste's picks for now */
@@ -270,6 +270,20 @@ static const Item *focused(void) { return focused_item(); }
 static int origin(float *x, float *y) { *x = SB_W / 2; *y = SB_H / 2; return 0; }
 Screen phHome = { enter, leave, key, tick, draw, focused, NULL, NULL, origin };
 /* the TV's boards' hooks the core calls when the library changed */
+/* Never crossfade the previous viewer's spotlight or reuse their scroll positions. */
+void board_profile_changed(void) {
+  Board *b = me();
+  unsigned gen = b->gen;
+  for (int i = 0; i < b->n; i++) itemlist_clear(&b->rows[i].list);
+  itemlist_clear(&b->cw);
+  itemlist_clear(&b->up);
+  memset(b, 0, sizeof *b);
+  b->gen = gen; /* load advances this, rejecting old catalogue replies */
+  keepUrl[0] = swOld[0] = 0;
+  swOn = 0;
+  memset(&F, 0, sizeof F);
+  load(b, 0);
+}
 void board_invalidate(void) { B[0].lib = B[1].lib = ~0u; }
 /* the row a card is in (live TV: the channels beside the one played, for the next and the previous) */
 int board_row_items(const char *id, const Item **items) { Board *b = me(); *items = NULL;

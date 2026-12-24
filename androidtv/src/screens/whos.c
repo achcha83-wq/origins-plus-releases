@@ -3,6 +3,7 @@
    core/profiles.c; this file only shows it and asks for changes. Words are names only. */
 #include "core/stremio.h"
 #include "screens/whos.h"
+#include "screens/board.h"
 #include "screens/player.h"
 #include "screens/welcome.h"
 #include "core/profiles.h"
@@ -443,12 +444,20 @@ void whos_strip_open(void) { if (!profiles_on() || player_open()) return; S.n = 
   S.open = 1; S.closing = 0; S.sel = 0; S.at = app_now(); for (int i = 0; i <= PROF_MAX + 1; i++) { tween_set(&S.fS[i], i == 0); S.g[i].s = 1; S.g[i].v = 0; } tween_set(&S.in, 0); tween_to(&S.in, 1, 0.22f, EASE_OUT); app_overlay = &strip; }
 
 /* ---- what a switch starts again: everything that keeps a person's state ---- */
-void whos_person_refresh(void) {
+static void apply_appearance(void) {
   const char *lang = getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto"), *want = strcmp(lang, "auto") ? lang : i18n_tv_lang();
   if (strcmp(want, i18n_lang())) { i18n_init(plat_asset_dir(), lang); text_set_rtl(i18n_rtl()); text_gc(); topNav.laidOut = 0; } /* (this person's language against the one on screen: read again only when they differ; it once compared with what the switch before had set, and a language changed in Settings meanwhile stuck to the next person) */
-  accent_apply(); app_refresh_boards();
+  accent_apply();
+}
+static void switched_profile(void) {
+  apply_appearance();
+  board_profile_changed();
+}
+void whos_person_refresh(void) {
+  apply_appearance();
+  app_refresh_boards();
   { static unsigned sig; unsigned s = sb_addons_sig(); if (sig && s != sig) { extern void board_addons_changed(void); board_addons_changed(); fprintf(stderr, "[profiles] this profile's addons differ: Home and Discover made again\n"); } sig = s; } } /* (addons on and off are a person's) */
-void whos_init(void) { profiles_on_switch(whos_person_refresh); }
+void whos_init(void) { profiles_on_switch(switched_profile); }
 void profcarry_applied(void) { whos_person_refresh(); } /* (the account brought new preferences or profiles: the pages again, once) */
 /* a cast that ended with nobody chosen: the page, the caster's face in focus (one OK; a locked one stays locked) */
 /* a paired phone switched person (the phone asked for the code of a locked one already: the same key, so none here):

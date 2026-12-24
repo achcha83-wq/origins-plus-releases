@@ -244,11 +244,19 @@ static void p_text(const char *u) { if (W.mode != M_EDIT || !W.editing) return;
 static Screen page = { .key = p_key, .tick = p_tick, .draw = p_draw, .text = p_text };
 
 /* ---- whos.h ---- */
-void whos_person_refresh(void) {
+static void apply_appearance(void) {
   const char *lang = getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto"), *want = strcmp(lang, "auto") ? lang : i18n_tv_lang();
   if (strcmp(want, i18n_lang())) { i18n_init(plat_asset_dir(), lang); text_set_rtl(i18n_rtl()); text_gc(); }
-  accent_apply(); app_refresh_boards(); }
-void whos_init(void) { profiles_on_switch(whos_person_refresh); }
+  accent_apply();
+}
+static void switched_profile(void) {
+  apply_appearance();
+  board_profile_changed();
+}
+void whos_person_refresh(void) {
+  apply_appearance();
+  app_refresh_boards(); }
+void whos_init(void) { profiles_on_switch(switched_profile); }
 void profcarry_applied(void) { whos_person_refresh(); } /* (the account brought new preferences or profiles) */
 void whos_tick(void) {
   if (SCR == SCR_LOGIN) { W.startShown = 0; return; } /* (signing in: the page comes once Home is there, as at a start) */

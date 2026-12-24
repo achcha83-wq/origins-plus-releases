@@ -472,6 +472,12 @@ void video_set_rate(float r) { if (r < 0.25f || r > 4) r = 1; pthread_mutex_lock
 static double pos_now(void) {
   if (hold && S.st == VID_PLAYING && seekTarget < 0 && !seekWait && SDL_GetTicks() / 1000.0 - holdAt > 10) { hold = 0; posAt = SDL_GetTicks() / 1000.0; }
   double p = S.pos; if (S.playing && !hold && posAt > 0) { p += (SDL_GetTicks() / 1000.0 - posAt) * rate; if (S.dur > 0 && p > S.dur) p = S.dur; } return p; }
+double video_reported_time(void) {
+  pthread_mutex_lock(&mu);
+  double p = S.pos;
+  pthread_mutex_unlock(&mu);
+  return p;
+}
 double video_time(void) { pthread_mutex_lock(&mu); double p = pos_now(); pthread_mutex_unlock(&mu); return p; }
 double video_duration(void) { pthread_mutex_lock(&mu); double d = S.dur; pthread_mutex_unlock(&mu); return d; }
 double video_buffered_end(void) { pthread_mutex_lock(&mu); double b = S.bufEnd; pthread_mutex_unlock(&mu); return b; }

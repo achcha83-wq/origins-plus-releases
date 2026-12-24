@@ -625,9 +625,8 @@ static void speed_landed(int ok, double mbps) {
    still answering: up to 10 s for them all (most answer in 1-3 s), then the best of what came; with nothing usable
    by then, the first usable one that comes, up to 30 s. One quiet line says what it waits for. */
 static unsigned long long skipped[24]; static int nSkipped;
-static unsigned long long url_hash(const char *u) { unsigned long long h = 1469598103934665603ull; for (; *u; u++) { h ^= (unsigned char)*u; h *= 1099511628211ull; } return h; }
-void best_skip(const char *url) { if (url && *url) skipped[nSkipped++ % 24] = url_hash(url); }
-static int was_skipped(const Stream *s) { unsigned long long h = url_hash(s->url); for (int i = 0; i < nSkipped && i < 24; i++) if (skipped[i] == h) return 1; return 0; }
+void best_skip(const char *url) { if (url && *url) skipped[nSkipped++ % 24] = retry_url_id(url); }
+static int was_skipped(const Stream *s) { unsigned long long h = retry_url_id(s->url); for (int i = 0; i < nSkipped && i < 24; i++) if (skipped[i] == h) return 1; return 0; }
 static double capNext; /* best_cap_next: a ceiling for the next choice (a download: a smaller file) */
 void best_cap_next(double mbps) { capNext = mbps; }
 static int dlNext, fDl; void best_for_download_next(void) { dlNext = 1; } /* the next choice is for a download */
@@ -649,7 +648,7 @@ static int pack_like(const Stream *s, int se, int ep) {
   return 0; }
 static int limRes, limHdr = -1, nextRes, nextHdr = -1; /* a download's own limits, for the next choice */
 void best_limits_next(int maxRes, int hdr) { nextRes = maxRes; nextHdr = hdr; }
-static struct { double ceil; unsigned tok; int on, done, fin, wait, said3, t12, t30, dur, speedWait; double t0; char type[16], vid[SB_VID]; Stream *all; int n, cap; BestStatusCb status; BestDoneCb cb; void *ud; } F;
+static struct { double ceil; unsigned tok; int on, done, fin, wait, said3, t12, t30, dur, speedWait; double t0; char type[16], vid[SB_VID]; Stream *all; int n, cap; BestStatusCb status; BestDoneCb cb; void *ud; RetrySources retry; } F;
 int best_choosing(void) { return F.on; }
 static void flow_end(void) { F.on = 0; free(F.all); F.all = NULL; F.n = F.cap = 0; }
 static void say(void) {
@@ -673,19 +672,25 @@ static void decide(int force) {
   if (!F.on || F.fin) return;
   double el = app_now() - F.t0;
   if (F.speedWait && el < 3.6) return; /* the line's measure first (it takes 3 s) */
-  if (!F.done && !force && el < 10) return;
+  if (!F.done && !force && el < 10 && !F.retry.count) return;
 #ifdef SB_PHONE
-  if (!F.done && !force && el < 30 && F.wait > 0) { int direct = 0; for (int i = 0; i < F.n && !direct; i++) if (!F.all[i].p2p && F.all[i].url[0] && !was_skipped(&F.all[i])) direct = 1; /* torrents only so far, an addon still answering: a debrid one is often the slow one, and a direct link always beats a torrent; it is waited for (up to 30 s, when the choice is made anyway; all heard: at once) */
+  if (!F.retry.count && !F.done && !force && el < 30 && F.wait > 0) { int direct = 0; for (int i = 0; i < F.n && !direct; i++) if (!F.all[i].p2p && F.all[i].url[0] && !was_skipped(&F.all[i])) direct = 1; /* torrents only so far, an addon still answering: a debrid one is often the slow one, and a direct link always beats a torrent; it is waited for (up to 30 s, when the choice is made anyway; all heard: at once) */
     if (!direct) { static double said; if (app_now() - said > 5) { said = app_now(); fprintf(stderr, "[best] %.0f s: no direct link yet, %d addon(s) still answering: waiting for them\n", el, F.wait); } return; } }
 #endif
-  const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL; int nl = 0; for (int i = 0; i < F.n; i++) if (!was_skipped(&F.all[i])) l[nl++] = &F.all[i]; /* never one that just failed */
+  const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
+  int nl = 0;
+  for (int i = 0; l && i < F.n; i++) {
+    const Stream *s = &F.all[i];
+    if (F.retry.count ? retry_eligible(&F.retry, s->url, s->p2p) : !was_skipped(s))
+      l[nl++] = s;
+  } /* never one that just failed */
   { int se = 0, ep = 0; const char *c = strchr(F.vid, ':'); if (c && sscanf(c, ":%d:%d", &se, &ep) == 2 && se > 0) { int k = 0; for (int i = 0; i < nl; i++) if (!pack_like(l[i], se, ep)) l[k++] = l[i];
       if (k) { if (k < nl) fprintf(stderr, "[best] %d season packs left out\n", nl - k); nl = k; } } } /* an episode: never its whole season when the episode alone is there */
   BestRate r; double mb = best_net_mbps(); if (F.ceil > 0 && (mb <= 0 || mb > F.ceil)) mb = F.ceil; TvCaps lc; const TvCaps *cp = NULL; if (limRes > 0 || limHdr >= 0) { const TvCaps *bc = best_caps(); lc = bc ? *bc : FALLBACK; if (limRes > 0 && (!lc.maxRes || limRes < lc.maxRes)) lc.maxRes = limRes; if (limHdr >= 0) lc.hdr = limHdr && lc.hdr; cp = &lc; } /* a download's own limits */
   { char au[16]; best_audio_for(F.type, F.vid, au, sizeof au); best_set_langs(au, store_get("subsLang", "")); } /* (asked again as it decides: a title's own language, asked for as the choice began, is in by now) */
   fprintf(stderr, "[best] choosing after %.1f s, %d addon(s) still answering\n", el, F.wait > 0 ? F.wait : 0);
   rateDl = fDl; const Stream *b = best_pick(l, nl, F.dur, cp, mb > 0 ? mb : -1, &r); rateDl = 0; free(l); /* (a ceiling: a download's size) */
-  if (!b) { if (!F.done) return; /* every addon heard first (each times out at 45 s): a slow one may be the only one with streams */ F.fin = 1; BestDoneCb cb = F.cb; void *ud = F.ud; fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n); flow_end(); if (cb) cb(NULL, NULL, ud); return; }
+  if (!b) { if (!F.done && (!F.retry.count || el < 10)) return; /* every addon heard first (each times out at 45 s): a slow one may be the only one with streams */ F.fin = 1; BestDoneCb cb = F.cb; void *ud = F.ud; fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n); flow_end(); if (cb) cb(NULL, NULL, ud); return; }
   F.fin = 1; char info[2048]; best_stream_info(b, info, sizeof info); if (strlen(info) > 160) info[160] = 0; fprintf(stderr, "[best] %s | %s\n", r.sum, info);
   if (F.status) F.status(r.sum, F.ud);
   Stream pick = *b; r.s = &pick; BestDoneCb cb = F.cb; void *ud = F.ud; flow_end(); if (cb) cb(&pick, &r, ud);
@@ -711,13 +716,17 @@ void best_audio_for(const char *type, const char *vid, char *out, size_t cap) { 
   if (!l && id[0]) { const char *o = tmdb_orig_lang(id); if (o && *o) l = o; }
   if (l) subs_lang_canon(l, out, cap); }
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {
+  return best_choose_retry(NULL, type, vid, durMin, status, done, ud);
+}
+unsigned best_choose_retry(const RetrySources *sources, const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {
   static unsigned tokN; flow_end(); memset(&F, 0, sizeof F);
+  if (sources) F.retry = *sources;
   { char au[16]; best_audio_for(type, vid, au, sizeof au); best_set_langs(au, store_get("subsLang", "")); } /* the audio language this title wants (as the player picks its track) and the subtitles' */
   F.tok = ++tokN; F.ceil = capNext; capNext = 0; fDl = dlNext; dlNext = 0; limRes = nextRes; limHdr = nextHdr; nextRes = 0; nextHdr = -1; F.on = 1; F.wait = -1; F.t0 = app_now(); F.dur = durMin > 0 ? durMin : 100; F.status = status; F.cb = done; F.ud = ud;
   snprintf(F.type, sizeof F.type, "%s", type); snprintf(F.vid, sizeof F.vid, "%s", vid);
   unsigned tok = F.tok; say();
 #ifdef SB_PHONE
-  { static double lastAt = -999; if (app_now() - lastAt > 60) { lastAt = app_now(); F.speedWait = 1; best_speed_cancel(); best_speed_run(on_speed, NULL); say(); } } /* measured now, while the addons answer (once a minute at most: a season's episodes share it) */
+  { static double lastAt = -999; if (!sources && app_now() - lastAt > 60) { lastAt = app_now(); F.speedWait = 1; best_speed_cancel(); best_speed_run(on_speed, NULL); say(); } } /* measured now, while the addons answer (once a minute at most: a season's episodes share it) */
 #endif
   best_caps_probe(on_caps, (void *)(uintptr_t)tok);
   return tok;

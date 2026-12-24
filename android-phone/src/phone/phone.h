@@ -10,6 +10,7 @@
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+void board_profile_changed(void);
 unsigned ph_home_revision(void);
 int ph_home_catalogues(const ItemList **rows, int cap);
 #include "ui/gfx.h"

@@ -80,7 +80,10 @@ void best_set_langs(const char *audio, const char *subs); /* the user's language
 void best_for_download_next(void);   /* the next best_choose is for a download: torrents by how surely they finish, not how fast they start */
 void best_cap_next(double mbps);       /* the next best_choose picks as if the line were no faster than this (downloads: a sensible size) */
 void best_limits_next(int maxRes, int hdr); /* the next choice only: no picture above maxRes (0: the device's), HDR allowed or not (-1: the device's) */
+#include "core/stream_retry.h"
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
+unsigned best_choose_retry(const RetrySources *sources, const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
+int best_choosing(void);
 void best_choose_cancel(unsigned tok);
 void best_skip(const char *url);       /* a stream that failed to play: left out of the next choices (until the app restarts) */
 

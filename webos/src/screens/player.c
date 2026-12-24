@@ -122,6 +122,8 @@ static void credits_pill(float x, float y, float w, const char *lb, const char *
 typedef struct { int k; /* 0 none 1 intro 2 recap 3 outro */ int big, nbtn, idx, autoN, nmk; double t0, adur; struct { const char *id; char lb[48]; double to; int main; } b[5]; } PPrompt; /* nmk: the credits card's marks (Love, Like, Not for me) first, b[0..2] */
 static struct {
   int open, closing, live, failed, started; double openedAt;
+  RetryClock retryClock;
+  RetrySources retrySources;
   char type[16], id[SB_ID], vid[SB_VID], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX], alt[SB_URL_MAX], relay[SB_URL_MAX]; int altTried, p2pRetried, relayOff; char hdrNow[24], hdrTrail[120]; int hdrN; double hdrAt; /* (the HDR mode the TV reported through the film: its changes, for the reports) */ double lastPos; int quiet, adopt, isTrailer, isHls, liveStream, hlsVod; /* liveStream: its HLS playlist has no end (a live broadcast); hlsVod: it has an end (a replay) */
   cJSON *meta; const cJSON *videos; int season, episode; char epTitle[256], year[8], genre[64];
   struct { int has; char vid[SB_VID], se[32], title[256], thumb[512], ov[600]; } next; int sim; double startAt;
@@ -2445,6 +2447,20 @@ static unsigned bestTok, bestSess; static double bestPos = -1; /* a phone's play
 static void on_best_status(const char *t, void *ud) { if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess) set_status(t); }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess) return; bestTok = 0;
+  if (P.retrySources.count) {
+    if (!s) {
+      fail(T("Stream stalled. No other suitable stream was found."));
+      return;
+    }
+    /* prepare clears the player on every source change. Only an automatic
+       handoff carries the failed sources and exact playback position. */
+    RetrySources chain = P.retrySources;
+    double resume = P.startAt;
+    Stream next = *s;
+    play_stream(&next, P.vid, resume);
+    P.retrySources = chain;
+    return;
+  }
   if (!s) {
     fail(sb_stream_filter(P.type) ? T("No suitable stream. Check stream languages in Playback.")
                                  : T("No stream suits this TV. Pick one from the list"));
@@ -2485,6 +2501,47 @@ static void try_next(void) {
   fprintf(stderr, "[player] trying the next stream\n"); prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream")); bestSess++;
   bestTok = best_choose(P.type, P.vid, best_dur(P.meta, P.type), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+}
+/* Both a frozen first frame and a mid-film buffer can persist without a
+   player error. Reuse the normal add-on, language and device checks. */
+static int recover_stall(void) {
+  if (P.failed || P.closing || P.ended || P.isTrailer || P.srcDl || live_title() ||
+      (!P.started && !P.resolving) || !P.vid[0] || !P.st.url[0] ||
+      (strcmp(P.type, "movie") && strcmp(P.type, "series"))) return 0;
+  int peer = P.st.p2p || !strncmp(P.st.url, "p2p://", 6);
+  if (!peer && strncmp(P.st.url, "http://", 7) && strncmp(P.st.url, "https://", 8)) return 0;
+  extern int app_behind(void);
+  VidState state = video_state();
+  int hold = app_behind() || awayHold || P.seekT >= 0 || video_settling() || P.pw.held ||
+             state == VID_PAUSED || state == VID_ENDED || state == VID_ERROR;
+  double position = P.live ? video_time() : 0;
+#ifdef SB_WEBOS
+  /* The display clock extrapolates between events, even on some stuck decoders. */
+  if (P.live) position = video_reported_time();
+#endif
+  if (!retry_due(&P.retryClock, now_(), position, hold)) return 0;
+  RetrySources chain = P.retrySources;
+  if (!retry_record(&chain, P.st.url, peer)) {
+    fail(T("Stream stalled. Automatic retries stopped."));
+    return 1;
+  }
+  double resume = P.live && !wrong_file() ? retry_position(position, P.lastPos, P.startAt) : P.startAt;
+  fprintf(stderr, "[player] no playback progress for %d s, trying another stream (%d/%d)\n",
+          RETRY_STALL_SECONDS, chain.count, RETRY_MAX_CHANGES);
+  toast(T("Stream stalled. Trying another stream…"), 2500, NULL);
+  p2pTok++; /* discard a late resolver reply */
+  autoUrl[0] = 0;
+  bestPos = -1;
+  film_ctx();
+  prepare(P.vid, resume, 1);
+  P.retrySources = chain;
+  set_status(T("Trying another stream…"));
+  unsigned session = ++bestSess;
+  unsigned token = best_choose_retry(&P.retrySources, P.type, P.vid, best_dur(P.meta, P.type),
+                                     on_best_status, on_best_done, (void *)(uintptr_t)session);
+  /* With no serving add-ons the callback can complete inside the request. */
+  if (session == bestSess && !P.started && !P.failed && !P.resolving) bestTok = token;
+  return 1;
 }
 void player_cast_best(const char *type, const char *id, const char *vid, double pos) { player_choose_best(type, id, vid); bestPos = pos > 0 ? pos : 0; }
 void player_choose_best(const char *type, const char *id, const char *vid) {
@@ -2872,7 +2929,8 @@ void player_tick(float dt) {
   if (P.tray.kind < 0 && !P.tray.openA.on && P.tray.openA.v <= 0.001f) { P.tray.kind = 0; cols_clear(); srcs_free(); } /* put away: its lists go too */
   mo_tick(&SR.y, dt); mo_tick(&SR.plY, dt); mo_tick(&SR.plH, dt); mo_tick(&SR.plA, dt); tm_tick(dt); tray_swap_step(); src_tick(dt);
   if (!P.prompt.k && P.prA.v <= 0.001f) P.shown.k = 0;
-  close_step(); if (P.closing) return;
+  close_step(); if (!P.open || P.closing) return;
+  if (recover_stall()) return;
   if (P.resolving) { const char *st = p2p_status(); if (strcmp(st, status)) set_status(st); return; } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
   if (xc_recover(vs, now_())) return;

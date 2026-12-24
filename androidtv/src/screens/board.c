@@ -473,8 +473,11 @@ static void feat_done(Board *b) {
   logos_ahead(b, 1); /* the spotlight's text art, all of it, now: it shows each title's art the moment it comes round */
   if (b->featOn && cur() == b) hero_soon(b, 0);
 }
+static unsigned spotlightGeneration;
 static void on_feat(ItemList *l, int cached, void *ud) {
-  (void)cached; Board *b = &boards[1]; int series = (int)(uintptr_t)ud;
+  (void)cached; Board *b = &boards[1]; unsigned tag = (unsigned)(uintptr_t)ud;
+  if ((tag >> 1) != spotlightGeneration) { itemlist_free(l); return; }
+  int series = tag & 1;
   if (b->nfeat || (series ? b->featGotS : b->featGotM)) { itemlist_free(l); return; } taste_hide_list(l);
   if (series) { b->featS = *l; b->featGotS = 1; } else { b->featM = *l; b->featGotM = 1; } free(l);
   feat_done(b);
@@ -739,8 +742,8 @@ static void fy_tick(Board *b, float dt) {
 static void feat_fill(Board *b) {
   if (b->kind != 1 || b->nfeat || b->featLoad) return; if (fy_fill(b)) return; FY.on = 0; b->featLoad = 1; b->featGotM = b->featGotS = 0;
   time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); char u[200];
-  snprintf(u, sizeof u, CINEMETA "/catalog/movie/year/genre=%d.json", tm.tm_year + 1900); sb_catalog_url(u, "movie", 20, on_feat, (void *)0);
-  sb_catalog_url(CINEMETA "/catalog/series/top.json", "series", 20, on_feat, (void *)1);
+  snprintf(u, sizeof u, CINEMETA "/catalog/movie/year/genre=%d.json", tm.tm_year + 1900); sb_catalog_url(u, "movie", 20, on_feat, (void *)(uintptr_t)(spotlightGeneration << 1));
+  sb_catalog_url(CINEMETA "/catalog/series/top.json", "series", 20, on_feat, (void *)(uintptr_t)((spotlightGeneration << 1) | 1));
 }
 #define FEAT_SECS 5.0 /* the spotlight moves on by itself after this long (its current dot fills up meanwhile) */
 static void feat_arm(Board *b) { if (b->kind == 1) { b->featArmAt = app_now(); b->featAt = b->featArmAt + FEAT_SECS; } }
@@ -756,7 +759,7 @@ static Item *item_at(Board *b, int row, int col) {
 }
 static void on_meta(cJSON *m, void *ud) {
   uintptr_t t = (uintptr_t)ud; Board *b = &boards[(t >> 31) & 1]; int row = (t >> 20) & 127, col = (t >> 8) & 0xfff; unsigned gen = t & 0xff;
-  if (!m || (row != FEAT_ROW && (b->gen & 0xff) != gen)) return; Item *it = item_at(b, row, col); if (!it) return;
+  if (!m || (b->gen & 0xff) != gen) return; Item *it = item_at(b, row, col); if (!it) return;
   if (!it->description[0]) { const char *d = cJSON_GetStringValue(cJSON_GetObjectItem(m, "description")); if (d) snprintf(it->description, sizeof it->description, "%s", d); }
   /* the details' facts are what the title page shows (a catalog can list a series' total running time where the
      details give an episode's): the line follows them, keeping the catalog's rating when the details have none */
@@ -881,7 +884,7 @@ static void hero_apply(Board *b) {
   bg_set(bgu, delay, pu); /* shown ~0.4 s after the last move (Home's other layouts: 0.22 s; Unfold draws it in its unit, the page itself flat) */
   if (spotOn(b) && b->nfeat) { char lu[512]; accent_scope(it->id, pu, sb_logo_of(it, lu, sizeof lu)); snprintf(b->scoped, sizeof b->scoped, "%s", it->id); } /* the spotlight wears each title's colours; its dot moves in the same moment */
   { int sp = spotLike(b) && b->nfeat; meta_ask(b, sp ? FEAT_ROW : b->rowIdx, sp ? b->featIdx % b->nfeat : b->rows[b->rowIdx].col); }
-  if (again) { b->hero = *it; b->heroVer++; return; }
+  if (again) { b->hero = *it; b->heroVer++; hero_kick(b); return; }
   float fo = fade_out(b); if (hero_live(it) && fo < 0.20f) fo = 0.20f; /* (into a channel: the softer one too) */
   b->hero = *it; b->heroVer++; b->heroSet = 1; b->heroShown = 0; b->heroPhase = HP_GATHER; b->heroT0 = app_now(); b->fadeHold = 0; b->heroFo = fo;
   tween_to(&b->heroA, 0, fo, EASE_CSS_EASEIN);
@@ -2139,6 +2142,34 @@ void tabs_warm_tick(void) {
   int done = step == 0 ? board_warm(&boards[1]) : step == 1 ? board_warm(&boards[0]) : lib_warm();
   if (done || now - tabAt > 10) { static const char *const nm[3] = { "Discover", "Home", "Library" }; fprintf(stderr, "[warm] %s %s in %.1f s\n", nm[step], done ? "ready" : "gave up", now - tabAt); step++; tabAt = 0; }
 }
+/* A different person must never inherit the old hero, time left, row
+   animations, or position. Invalidate outstanding callbacks before re-entry. */
+void board_profile_changed(void) {
+  spotlightGeneration = (spotlightGeneration + 1) & 0x7fffffff;
+  DS.gen++;
+  memset(&FY, 0, sizeof FY);
+  LS.snap = 1;
+  LS.ciRow = LS.ufRow = LS.ufCol = -1;
+  for (int k = 0; k < 2; k++) {
+    Board *b = &boards[k];
+    unsigned gen = b->gen;
+    for (int i = 0; i < b->n; i++) row_clear(&b->rows[i]);
+    itemlist_clear(&b->featM);
+    itemlist_clear(&b->featS);
+    memset(b, 0, sizeof *b);
+    b->kind = k;
+    b->gen = gen + 1;
+    b->featOn = k;
+    tween_set(&b->logoIn, 1);
+    if (k) tween_set(&b->rowsA, 1);
+  }
+  Board *b = cur();
+  if (b) {
+    btr_key(1);
+    bg_clear();
+    board_enter_k(b);
+  }
+}
 void board_invalidate(void) { boards[0].built = 0; }
 /* Home's rows of one source asked again where they are (their items stay until the answer replaces them): Trakt's
    watchlist changed elsewhere. A Home not made yet asks them anyway when it is */
@@ -2204,7 +2235,7 @@ void board_refresh_current(void) { Board *b = cur(); if (b) { b->built = 0; boar
 /* the library changed under the page (watched, added, removed): its rows take the change in place, nothing replays (the
    card that changed says so itself) */
 void board_refresh_quiet(void) { Board *b = cur(); if (!b) return; if (b->kind == 1) { b->libVer = lib_version(); if (b->adSig != sb_addons_sig()) { b->nfeat = 0; b->built = 1; b->adSig = sb_addons_sig(); load_catalog_rows(b, 1, 0); feat_fill(b); fy_enter(b); } return; } /* (on screen when the addons changed, another profile's from a phone: its catalogs asked again) */ /* Discover: its catalog does not change with the library (each poster shows its own saved / watched badge); nothing is asked again, nothing moves */
-  b->built = 1; b->libVer = lib_version(); b->adSig = sb_addons_sig(); keepItems = 1; load_catalog_rows(b, b->kind == 1, b->n > 0); keepItems = 0; } /* (a library change: the catalogs' rows keep what they had) */
+  b->built = 1; b->libVer = lib_version(); b->adSig = sb_addons_sig(); keepItems = 1; load_catalog_rows(b, b->kind == 1, b->n > 0); keepItems = 0; hero_soon(b, 70); } /* (a library change: the catalogs' rows keep what they had) */
 /* the row the focus is on, when it lists id (a channel's line-up: Up / Down in the player goes along it) */
 int board_row_items(const char *id, const Item **items) {
   Board *b = cur(); if (!b || b->rowIdx < 0 || b->rowIdx >= b->n) return 0; const Row *r = &b->rows[b->rowIdx];
