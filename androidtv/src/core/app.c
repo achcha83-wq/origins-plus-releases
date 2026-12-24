@@ -8,6 +8,7 @@
 #include "screens/livehub.h"
 #include "screens/xtguide.h"
 #include "screens/tonight.h"
+#include "core/surf.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/best.h"
@@ -1082,6 +1083,7 @@ static void focus_sig(FocusSig *f) {
 static void key_dispatch(int k, int repeat);
 static int keyHeld; /* the key being handled is a repeat of a held one */
 int app_key_held(void) { return keyHeld; }
+static double surfHomeAt = -1;
 static int okDown; /* OK is down (a key or the pointer's button) */
 int app_ok_down(void) { return okDown; }
 float app_hold_k(double at) { float x = (float)((NOW - at) * 1000 - 220) / (HOLD_MS - 220); return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -1097,6 +1099,12 @@ static void key_core(int k, int down, int repeat) {
   if (down && !repeat && k != K_CHAR) app_breadcrumb(crumbClick && k == K_OK ? "a click" : key_word(k)); /* (typed characters: counted where they are typed, never kept) */
   if (down) keyHeld = repeat != 0;
   if (k == K_OK) okDown = down;
+  if (surfHomeAt >= 0 && (app_overlay || player_open() || !topNav.active || topNav.idx != NAV_HOME ||
+                          (down && k != K_OK && k != K_CURSOR_SHOW && k != K_CURSOR_HIDE))) surfHomeAt = -1;
+  if (k == K_OK && !app_overlay && !player_open() && topNav.active && topNav.idx == NAV_HOME && SCR != SCR_LOGIN) {
+    if (down) { if (!repeat) { surfHomeAt = NOW; app_touch(); } return; }
+    if (surfHomeAt >= 0) { surfHomeAt = -1; topnav_key(K_OK); return; }
+  }
   if (player_open() && streams_over_player()) { if (down && !(k == K_OK && repeat)) streams_over_key(k); return; } /* a channel's streams over the picture: the sheet has the keys */
   if (player_open()) { if (!(k == K_OK && repeat && down)) player_key(k, down); return; }
   if (!down) { if (k == K_OK) ok_up(); return; }
@@ -1171,6 +1179,11 @@ void app_tick(float dt) {
   { static int gone; if (sb_session_gone_take()) gone = 1; /* the account's session ended elsewhere: the sign-in, with a word (never over a film: once it closes) */
     if (gone && !player_open() && SCR != SCR_LOGIN) { gone = 0; app_overlay_close(); toast(T("Your Stremio sign-in ended on another device. Sign in again"), 4500, NULL); app_go(SCR_LOGIN, NULL, 1); } }
   DT = dt; NOW = SDL_GetTicks() / 1000.0; FRAME++; away_tick();
+  if (surfHomeAt >= 0 && NOW - surfHomeAt >= .55) {
+    surfHomeAt = -1;
+    if (okDown && topNav.active && topNav.idx == NAV_HOME && !app_overlay && !player_open() && SCR != SCR_LOGIN)
+      surf_open(NULL);
+  }
   ptr_idle();
   ptr_frame();
   { static int swelled; if (app_hold_progress() > 0 && !swelled) { swelled = 1; sound_play(SND_HOLD); } else if (!okHold.down) swelled = 0; } /* holding OK: a low swell as the line starts round */

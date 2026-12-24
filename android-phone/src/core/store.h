@@ -49,6 +49,7 @@ void        store_root_set(const char *k, const char *value);
 void        store_root_set_node(const char *k, cJSON *node);  /* takes ownership */
 void        store_root_remove(const char *k);
 /* JSON files of the data folder: read (NULL when absent; one that fails to parse is kept aside as .bad, *bad set) and written (temp, then rename) */
+cJSON      *store_peek_json(const char *file); /* read only, caller owns result */
 cJSON      *store_read_json(const char *file, int *bad);
 int         store_write_json(const char *file, const cJSON *j);
 void        store_writes_wait(void);   /* every write already queued is done (before reading a file the store let go) */

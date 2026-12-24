@@ -6,6 +6,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include "core/surf.h"
 #include "phone/phone.h"
 #include "ui/img.h"
 #include "core/keys.h"
@@ -137,6 +138,11 @@ int ph_settings_direct(void); /* (Settings opened at a page from elsewhere: the 
 static Screen sheetHost; /* (below) */
 void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern void app_touch(void); app_touch(); } /* (a finger is activity: what waits for a still screen waits for it too) */
   float x = e->tfinger.x * SB_W, y = e->tfinger.y * SB_H; double now = e->tfinger.timestamp / 1000.0; /* the event's own time (the frame's clock is the same for every event in it) */
+  if (surf_active()) {
+    F.down=0;
+    surf_touch(e->type==SDL_FINGERDOWN?0:e->type==SDL_FINGERMOTION?1:2,x,y);
+    return;
+  }
   if (ph_rtl_mirror()) x = SB_W - x; /* (right to left: the pages are drawn mirrored, the finger is read the same way) */
   if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; dragFadeOn = 0; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
     if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
@@ -601,6 +607,12 @@ static void bar_draw_in(void) {
     lglass_p(px, cy - r, pw, ph, r, RGBA(16, 14, 22, 92), bl); }
   if (swOn && sw > 0) { gfx_clip_push(px, cy - r, pw, ph); float gr = r * (0.6f + 1.6f * swq); gfx_glow_round(swx - gr, cy - gr, 2 * gr, 2 * gr, col_alpha(ACC2 | 0xff000000u, 0.32f * sw), px, cy - r, pw, ph, r); gfx_clip_pop(); } /* its light spreading inside the pill */
   float w = SLOT(2) - SLOT(1); int tab = pill_at();
+  if (F.down && !F.drag && !sheet && !app_overlay && !ph_search_on() && !ph_sheet_on() &&
+      fabsf(F.x0-SLOT(1))<w*.5f && fabsf(F.y0-cy)<r && F.moved<20 && app_now()-F.t0>.55) {
+    F.down=0;
+    pplat_haptic_k(HK_TICK,.6f);
+    surf_open(NULL);
+  }
   /* a page being swiped back to one of the places (Settings opened from Downloads, a page swiped away): the drop comes
      in there with the finger, so landing changes nothing */
   float tabA = 1; static int lastTab = -9, lensSnap; { extern int app_back_target(void); float ph_settings_back_k(void); if (tab < 0) { int to = app_back_target(); float k = fmaxf(bar_back_k(), SCR == SCR_SET ? ph_settings_back_k() : 0); for (int j = 0; j < 3; j++) if (to == TABS[j] && k > 0.001f) { tab = j; tabA = k; } } }
@@ -677,6 +689,8 @@ void ph_play_external(const Stream *s, const char *title) { const char *pk = sto
   if (!pplat_open_external_with(s->url, extTitle, pk)) toast(T("No video player app on this phone."), 2600, NULL); }
 static void (*tvPlay)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 static void phone_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  /* Keep the preview on this screen even if full films open externally. */
+  if (surf_active() && !strcmp(type,"other")) { if (tvPlay) tvPlay(s,type,id,vid,fromStart); return; }
   if (cast_connected() && s->url[0] && cast_play(s, type, id, vid, fromStart ? 0 : -1)) return;
   if (ph_ext_player_on() && (s->p2p || !strncmp(s->url, "http", 4))) { char t[300]; const cJSON *m = sb_meta_cached(type, id); int se = 0, ep = 0; const char *c = vid ? strchr(vid, ':') : NULL; /* the External player setting: that app plays it */
     if (c && sscanf(c, ":%d:%d", &se, &ep) == 2) snprintf(t, sizeof t, "%s  S%d E%d", js_str(m, "name", ""), se, ep); else snprintf(t, sizeof t, "%s", js_str(m, "name", ""));

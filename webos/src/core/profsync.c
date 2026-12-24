@@ -38,7 +38,7 @@ static const struct { const char *pre, *bun; int vmax; } KF[] = { { "aspect_", "
 static int kfam(const char *k) { for (int i = 0; k && i < NKF; i++) if (!strncmp(k, KF[i].pre, strlen(KF[i].pre))) return i; return -1; }
 static int structured(const char *key);
 static int travels(const char *k) { return k && !derived(k) && (store_is_person_pref(k) || kfam(k) >= 0 || structured(k) || !strcmp(k, "prevReadySeen") || !strcmp(k, "tasteListed") || !strcmp(k, "tasteOffered")); }
-static const char *const FAM[] = { "cwHide", "upHide", "twHide", "twPbDrop", "showPrefs", "tasteMarks", "tasteStarts", "livePins", "liveRecent", "tasteQuiet", "tasteMoods", "tasteRest", NULL }; /* a person's sets: each entry its own revision (see the sets below); Taste's marks and starts too */
+static const char *const FAM[] = { "cwHide", "upHide", "twHide", "twPbDrop", "showPrefs", "tasteMarks", "tasteStarts", "livePins", "liveRecent", "tasteQuiet", "tasteMoods", "tasteRest", "surfSeen", NULL }; /* a person's sets: each entry its own revision (see the sets below); Taste's marks and starts too */
 #define NFAM (sizeof FAM / sizeof *FAM)
 static int live_family(int f) { return !strcmp(FAM[f], "livePins") || !strcmp(FAM[f], "liveRecent"); }
 static int structured(const char *key) {

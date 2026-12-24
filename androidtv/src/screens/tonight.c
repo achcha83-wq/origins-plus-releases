@@ -1,6 +1,7 @@
 /* A short, profile-specific evening selection. Use the regular title page
    so that choosing a suggestion never starts playback without confirmation. */
 #include "screens/tonight.h"
+#include "core/surf.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/hit.h"
@@ -18,7 +19,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { MIX, FILMS, SHOWS, RELATED, SHUFFLE };
+enum { MIX, FILMS, SHOWS, RELATED, SHUFFLE, TRAILERS };
 enum { RESUMES = 16, PICKS = 64 + RESUMES, VISIBLE = 7 };
 static const struct {
   const char *label;
@@ -456,16 +457,25 @@ static int key(int k) {
       taste_row_opened(pick.id);
       app_open_item(&pick);
     }
-  } else if (k == K_UP || (k == K_RIGHT && view.button == SHUFFLE)) {
+  } else if (k == K_UP || (k == K_RIGHT && view.button == TRAILERS)) {
     view.clock = 1;
   } else if (d) {
     int next = view.button + d;
     if (next == RELATED && (ex.enabled || !view.seed.id[0])) next += d;
-    if (next >= MIX && next <= SHUFFLE) view.button = next;
+    if (next >= MIX && next <= TRAILERS) view.button = next;
   } else if (k == K_DOWN && n)
     view.cards = 1;
   else if (k == K_OK) {
     if (view.button == MIX) show_panel(EXPLORE);
+    else if (view.button == TRAILERS) {
+      SurfOptions options = {.minutes=limits[view.time].minutes,
+                             .kind=view.mode==FILMS ? 1 : view.mode==SHOWS ? 2 : 0};
+      if (ex.enabled && ex.model.group) {
+        options.count=ex.model.viewers;
+        memcpy(options.people,ex.viewers,sizeof options.people);
+      }
+      surf_open(&options);
+    }
     else if (view.button == SHUFFLE)
       surprise(n);
     else {
@@ -562,9 +572,9 @@ static void draw(void) {
               view.time ? "Nothing fits here yet. Try a longer time or another category." :
                           "No new titles here yet. Try another selection.",
               74, 232, 38, 600, white, 0, 1500, ALIGN_LEFT);
-  const char *labels[] = {"For you", "Movies", "Series", "Because you watched", "Surprise Me"};
+  const char *labels[] = {"For you", "Movies", "Series", "Because you watched", "Surprise Me", "Trailer Surf"};
   float x = 74;
-  for (int i = MIX; i <= SHUFFLE; ++i) {
+  for (int i = MIX; i <= TRAILERS; ++i) {
     if (i == RELATED && (ex.enabled || !view.seed.id[0])) continue;
     const char *name = labels[i];
     if (i == RELATED) {
@@ -572,10 +582,10 @@ static void draw(void) {
       name = caption;
     }
     float w = text_width(name, 28, 650, 0) + 62 + (i == MIX ? 26 : 0);
-    if (w > 760) w = 760;
+    if (w > 545) w = 545;
     int on = !view.clock && !view.cards && i == view.button;
     gfx_rrect(x, 470, w, 66, 33, on ? white : i == view.mode ? ACC : WHITE_A(24));
-    if (i == SHUFFLE && !on) gfx_ring(x, 470, w, 66, 33, 2, ACC2);
+    if ((i == SHUFFLE || i == TRAILERS) && !on) gfx_ring(x, 470, w, 66, 33, 2, ACC2);
     text_draw(name, x + 31, 484, 28, 650, on ? ink : white, 0, w - 60, ALIGN_LEFT);
     if (i == MIX) icon_draw("peek_down", x + w - 53, 486, 34, on ? ink : white);
     hit_add(x, 470, w, 66, focus, NULL, 0, i);

@@ -209,7 +209,7 @@ void profiles_account_leave(void) {
        account so a different login cannot inherit or publish it. */
     cJSON *saved = cJSON_AddObjectToObject(c, "mainActivity");
     const char *const keys[] = {"cwHide","upHide","twHide","twPbDrop","livePins","liveRecent",
-      "showPrefs","watchGroup","tasteMarks","tasteStarts","tasteMoods","tasteQuiet","tasteLast",
+      "showPrefs","watchGroup","tasteMarks","tasteStarts","tasteMoods","surfSeen","tasteQuiet","tasteLast",
       "tasteFall","tasteCalls","tasteRest","tasteListed","tasteOffered","prevReadySeen",NULL};
     for (int i = 0; keys[i]; i++) {
       const cJSON *v = store_root_node(keys[i]);

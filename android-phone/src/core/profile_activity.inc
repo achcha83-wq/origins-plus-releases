@@ -5,6 +5,9 @@ static int safe_entry(int f, const char *key, const cJSON *v) {
   if (!key || !*key || strlen(key) >= 200 || strpbrk(key, "/?#@\t\r\n") ||
       (!strncmp(key, "xc:", 3) && !live_family(f))) return 0;
   if (!v || cJSON_IsNull(v)) return 1;
+  if (!strcmp(FAM[f], "surfSeen"))
+    return !strncmp(key, "tt", 2) && strlen(key) >= 7 && strlen(key) <= 12 &&
+           !key[2 + strspn(key+2, "0123456789")] && cJSON_IsNumber(v) && v->valuedouble > 0;
   if (live_family(f))
     return !strcmp(ps(v, "id", ""), key) && cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "at"));
   if (!strcmp(FAM[f], "cwHide")) {

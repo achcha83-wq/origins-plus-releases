@@ -3,6 +3,7 @@
 #include "core/away.h"
 #include "core/taste.h"
 #include "screens/player.h"
+#include "core/surf.h"
 #include "core/traktwatch.h"
 #include "screens/board.h"
 #include "core/scrobble.h"
@@ -2067,6 +2068,11 @@ static void back(void) {
 static void ss_exit(void) { P.ssOn = 0; P.lastAct = now_(); }
 static void try_next(void);
 void player_key(int k, int down) {
+  if (surf_active()) {
+    /* Holding a direction must never rate a succession of films. */
+    if (!down || !app_key_held() || (k != K_LEFT && k != K_RIGHT)) surf_key(k, down);
+    return;
+  }
   if (!down) { if (P.open && P.mode == 6 && k == K_OK) hub_ok_up(); return; } /* (the hub over the picture: OK let go, a tap; held, its streams) */
   if (!P.open) return; if (shrinkAt > 0) return; /* (going back into its box) */ app_touch();
   if (P.pw.on && k != K_BACK) { if (k == K_OK) pw_end("Play now"); return; } /* (waiting for the previews: OK plays at once, Back closes, nothing else) */
@@ -2473,6 +2479,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
 static char pageLogo[512], pageLogoId[SB_ID];
 static void open_title(const char *type, const char *id) {
+  if (surf_active() && strcmp(type, "other")) surf_stop();
   if (bestTok) { best_choose_cancel(bestTok); bestTok = 0; }
   if (!P.open) { memset(&P, 0, sizeof P); sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80]; snprintf(sk, sizeof sk, "logo:%s", id); const char *u = img_src_of(sx_from_tex(sk));
@@ -2490,12 +2497,12 @@ static void open_title(const char *type, const char *id) {
 /* the title's art at once, before there is anything to play (a trailer being found): status lines on it, a failure on it,
    Back closes it; the play that follows starts behind the same art */
 void player_prepare(const char *type, const char *id, const char *vid, const char *trailerName) {
-  open_title(type, id); prepare(vid, 0, 0); snprintf(P.trName, sizeof P.trName, "%s", trailerName ? trailerName : "");
+  open_title(type, id); prepare(vid, 0, 0); if (surf_active()) P.isTrailer = 1; snprintf(P.trName, sizeof P.trName, "%s", trailerName ? trailerName : "");
 }
 void player_status(const char *text) { if (P.open && !P.closing) set_status(text); }
 void player_fail(const char *text) { if (P.open && !P.closing) fail(text); }
 void player_close(void) { close_player(0, 0); }
-int  player_waiting(void) { return P.open && !P.closing && !P.started && !P.failed; }
+int  player_waiting(void) { return P.open && !P.closing && !P.started && !P.failed && !surf_active(); }
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out) */
 static void try_next(void) {
   fprintf(stderr, "[player] trying the next stream\n"); prepare(P.vid, 0, 0);
@@ -2703,7 +2710,7 @@ static void taste_end(int goNext) {
 static void close_player(int goNext, int goSim) {
   if (!P.open || P.closing) return;
   stop_recovery();
-  taste_end(goNext);
+  if (surf_active()) surf_stop(); else taste_end(goNext);
   if (P.live && !P.isTrailer) { const char *src = P.isP2p ? "torrent" : P.isHls ? "hls" : P.srcDl ? "phone" : (strstr(P.url, "debrid") || strstr(P.url, "premiumize") || strstr(P.url, "torbox") || strstr(P.url, "offcloud")) ? "debrid" : "direct";
     fprintf(stderr, "[film] %d stall%s, %.0f s waited, %s%s%s\n", P.stalls, P.stalls == 1 ? "" : "s", P.waited, src, P.isP2p && P.p2pLine[0] ? ", " : "", P.isP2p ? P.p2pLine : ""); } /* (the film's summary: how it went) */
   film_ctx(); crashrep_ctx("playing", "nothing"); if (bestTok) { best_choose_cancel(bestTok); bestTok = 0; } P.closing = 1; ps_hold(0); sp_verify_reset(); np_stop(); NP.vid[0] = 0; /* (the next episode's pictures made so far: kept) */ /* (a lighter copy not taken yet: it reads on freely, nothing plays) */ closeArt = !P.live && P.artA.v > 0.999f; closeT0 = now_(); sx_begin_quick(0); /* the player's logo moves back to the page */ closeNext = goNext; closeSim = goSim; P.ssOn = 0; P.nx.tok = 0; P.sk.tok = 0;
@@ -2906,6 +2913,7 @@ void player_away(int behind) {
   if (!P.open || P.closing) return;
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
+  surf_tick();
   speed_tick(); taste_watch_tick(dt);
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
@@ -3019,6 +3027,7 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && at_credits() && !P.marked) { mark_watched(); save_progress(1); } /* the credits: watched, everywhere, at once */
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) save_progress(0);
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
+    if (vs == VID_ENDED && surf_active()) { surf_next(1); return; }
     if (vs == VID_ENDED && !P.ended) { P.ended = 1; int wf = wrong_file(); if (!wf) scrobble_player_end(video_time(), dur(), 1); save_progress(1); mark_watched(); if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") && P.next.has && !wf) P.endGoAt = now_() + 0.6; else close_player(0, 0); }
     if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; go_next(); if (!P.open || P.closing) return; }
     check_prompt();
@@ -3959,6 +3968,7 @@ void player_studio_seek(float a, unsigned tex, float asp) {
     gfx_opacity_pop(); }
   gfx_opacity_pop(); }
 void player_draw(void) {
+  if (surf_active()) { surf_draw(); return; }
   if (!P.open) return; float a = P.in.v; gfx_opacity_push(a);
   if (P.mode == 6 && !hub_on()) P.mode = 0; /* (the hub closed from elsewhere: the player has its keys again) */
   if (growPending) { extern int app_snapshot_ready(void); /* the move waits for the page's picture (taking it is a slow frame: never one of the move's) */

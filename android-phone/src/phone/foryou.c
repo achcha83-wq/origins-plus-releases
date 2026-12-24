@@ -2,6 +2,7 @@
    approved pool), the pills (For you first, the moods this profile leans to, More), then the picks as a row of posters
    ending with "Rate a few". A pill changes the whole row; More opens the other moods as a sheet. On mobile data the
    titles already on the phone come first. Nothing is asked here: the engine builds on its own and the row reads it. */
+#include "core/surf.h"
 #include "phone/phone.h"
 #include "phone/home_picks.h"
 #include "core/store.h"
@@ -84,12 +85,25 @@ static void pill(float bx, float y, float w, float ph, int md, int on, int big, 
   if (fe > 0 && aL < 0.999f) text_draw_hfade(taste_moment_name(md), bx + lx + is + 10, y + ph / 2 - text_line_height(f) / 2.0f, f, 700, fg, 0, 0, fe, SB_W - fe, (int)FZ, 0); /* (its words fade into the edge, never cut) */
   else text_draw(big ? T("For you") : taste_moment_name(md), bx + lx + is + 10, y + ph / 2 - text_line_height(f) / 2.0f, f, big ? 800 : 700, fg, big ? -0.3f : 0, 0, ALIGN_START);
   gfx_scale_pop(); hit_act(bx, y, w, ph, chip_act, i, 0); }
+static void open_surf(int filter,int b) {
+  (void)b;
+  SurfOptions options={.kind=filter==1?2:filter==2?1:0};
+  surf_open(&options);
+}
 static float chips_draw(float y) { /* For you fixed at the start; the moods scroll on their own beside it, fading into it as they pass under (no edge) */
   const float bigH = 74, ph = 56, gap = 10; int rtl = app_rtl(), fi = -1; for (int i = 0; i < npch; i++) if (pch[i] == TMD_FORYOU) fi = i;
   float bw = text_width(T("For you"), F_H2 - 6, 800, -0.3f) + 26 + 36 + 10 + 28, bx = rtl ? SB_W - PAD - bw : PAD; int fon = fyM.chosen < 0 || fyM.chosen == TMD_FORYOU;
   float w[TMD_N], tot = 0, E = PAD + bw, mx0 = E + 30, my = y + (bigH - ph) / 2; for (int i = 0; i < npch; i++) { w[i] = pch[i] == TMD_FORYOU ? 0 : text_width(taste_moment_name(pch[i]), F_SMALL + 1, 700, 0) + 20 + 26 + 10 + 22; if (w[i] > 0) tot += w[i] + gap; }
+  float surfW = text_width("Trailer Surf",F_SMALL+1,700,0)+90;
+  tot += surfW + gap;
   float room = SB_W - mx0; chipS.max = tot - gap + PAD - room; if (chipS.max < 0) chipS.max = 0; scroll_tick(&chipS); ph_drag(rtl ? 0 : E, y, SB_W - E, bigH, &chipS, 0);
   gfx_clip_push(E, y - 8, SB_W - E, bigH + 16); float x = mx0 - chipS.pos;
+  gfx_rrect(x,my,surfW,ph,ph/2,WHITE_A(20));
+  gfx_ring(x,my,surfW,ph,ph/2,2,WHITE_A(74));
+  icon_draw("play",x+22,my+14,28,WHITE_A(245));
+  text_draw("Trailer Surf",x+58,my+(ph-text_line_height(F_SMALL+1))/2,F_SMALL+1,700,WHITE_A(248),0,surfW-62,ALIGN_LEFT);
+  hit_act(x,my,surfW,ph,open_surf,fyFilter,0);
+  x += surfW + gap;
   for (int i = 0; i < npch; i++) { if (w[i] <= 0) continue; int md = pch[i], on = md == fyM.chosen; if (x < SB_W && x + w[i] > E) pill(x, my, w[i], ph, md, on, 0, i, E); x += w[i] + gap; }
   gfx_clip_pop(); (void)rtl; (void)bx;
   pill(PAD, y, bw, bigH, TMD_FORYOU, fon, 1, fi >= 0 ? fi : 0, 0); /* (over them, fixed; a right-to-left page is mirrored whole by the phone's drawing) */
@@ -126,7 +140,7 @@ float ph_foryou_row(float y, HitFn focus, int rowIdx, int focusedIdx, int filter
   if (!sb_signed_in()) return 0; /* (Taste builds for an account: signed out, no row) */
   rq_preview_open();
   refresh(filter); const float cw = POSTER_W, ch = POSTER_H, gap = 14; int tile = rq_unrated() >= RATE_MIN && (fyM.chosen < 0 || fyM.chosen == TMD_FORYOU); /* (Rate a few only on For you itself, never a mood's picks, and only with enough watched titles left unmarked) */
-  if (!fy.n && !tile) return 0; /* An empty catalogue can still arrive later. */
+  if (!fy.n && !tile) return chips_draw(y) + 32; /* An empty catalogue can still arrive later. */
   if (shownVer != taste_version()) { shownVer = taste_version(); nshown = 0; }
   float top = y; y += chips_draw(y) + 22; /* (the big For you pill is the row's name; the moods beside it) */
   if (!fy.n) { rate_card(app_rtl() ? SB_W - PAD - cw : PAD, y, cw, ch); return y + ch + 36 - top; } /* (no picks yet: Rate a few, alone, starts it) */

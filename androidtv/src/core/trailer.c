@@ -1,4 +1,5 @@
 #include "core/trailer.h"
+#include "core/surf_clip.h"
 #include "core/net.h"
 #include "core/json.h"
 #include "core/best.h"
@@ -87,7 +88,7 @@ static int is_yt_host(const char *url) {
 
 /* ---- jobs: one trailer_find each; they live while any request or timer still points at them ---- */
 typedef struct Job {
-  unsigned tok; int lq, cancelled, sent, refs; char imdb[24], key[200];
+  unsigned tok; int surf, lq, cancelled, sent, refs; char imdb[24], key[200];
   char yt[8][20]; int nyt;
   TrailerCb cb; void *ud;
   double deadline;
@@ -396,6 +397,19 @@ static void on_yt_url(Job *j, const char *url, const char *err) {
 }
 static void decide(Job *j) {
   const cJSON *list = j->imdbList; int nl = cJSON_GetArraySize(list), nc = cJSON_GetArraySize(j->caps);
+  if (j->surf) {
+    const cJSON *v;
+    cJSON_ArrayForEach(v, list) {
+      int len = (int)js_num(v, "run", 0);
+      if (js_bool(v, "trailer", 0) && (!len || (len >= 20 && len <= 360)) &&
+          surf_clip(js_str(v, "name", ""), j->surf - 1)) {
+        imdb_reply(j, v, js_arr(v, "subs"));
+        return;
+      }
+    }
+    reply(j, err_obj("unavailable"));
+    return;
+  }
   if (nl) {
     const cJSON *v0 = cJSON_GetArrayItem(list, 0), *s0 = js_arr(v0, "subs");
     if (cJSON_GetArraySize(s0) || !nc) { imdb_reply(j, v0, s0); return; }
@@ -446,6 +460,23 @@ static void cinemeta_yt(Job *j) {
 }
 
 /* ---- the API ----------------------------------------------------------------------------------------- */
+unsigned trailer_surf(const char *id, int series, TrailerCb cb, void *ud) {
+  Job *j = calloc(1, sizeof *j);
+  if (!j) return 0;
+  unsigned tok = j->tok = nextTok++;
+  j->surf = series + 1;
+  j->cb = cb;
+  j->ud = ud;
+  j->refs = 1;
+  j->next = jobs;
+  jobs = j;
+  cpy(j->imdb, sizeof j->imdb, id);
+  snprintf(j->key, sizeof j->key, "surf|%s|%d", id, series);
+  j->deadline = now_s() + 9;
+  with_yt(j); /* No YouTube IDs. Only named clips with verifiable metadata. */
+  job_unref(j);
+  return tok;
+}
 unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, TrailerCb cb, void *ud) {
   Job *j = calloc(1, sizeof *j); j->tok = nextTok++; j->lq = !!lowQuality; j->cb = cb; j->ud = ud; j->refs = 1; j->next = jobs; jobs = j;
   cpy(j->imdb, sizeof j->imdb, imdbId); snprintf(j->key, sizeof j->key, "%s|%s|%d", j->imdb, ytIds ? ytIds : "", j->lq);

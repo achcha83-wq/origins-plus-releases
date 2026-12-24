@@ -28,6 +28,8 @@ typedef void (*TrailerCb)(const Trailer *t, const char *err, void *ud);
 unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, TrailerCb cb, void *ud);
 /* the same from a title's metadata (meta may be NULL: then the id alone) */
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud);
+/* Surf restricts series clips before ranking. No unlabelled video fallback. */
+unsigned trailer_surf(const char *id, int series, TrailerCb cb, void *ud);
 void     trailer_cancel(unsigned tok);   /* its callback never runs */
 void     trailer_tick(void);             /* once a frame: deadlines and retries */
 

@@ -4,16 +4,16 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.29
+## Download 1.2.30
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.29/tv.stremioorigin.iptv_1.2.29_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.29/Origins-Plus-1.2.29-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.29/Origins-Plus-1.2.29-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.29/Origins-Plus-1.2.29-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/tv.stremioorigin.iptv_1.2.30_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.29/Origins-Plus-1.2.29-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-SHA256.txt)
 
 ## First launch
 
@@ -22,6 +22,25 @@ A new installation starts without accounts, profiles, personal settings, playlis
 **All channels** is the default. To limit the guide on one device, choose **Channels → UK + Greece** in the Xtream Codes setup and select **Connect**. Other devices keep their own choice.
 
 The app stores IPTV credentials in a separate local file on your device. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
+
+## Trailer Surf
+
+Browse personalised, full-screen trailers that play one after another. On TV or Mac, open **What can I watch tonight? → Trailer Surf** beside **Surprise Me**. On Android phones and tablets, tap **Trailer Surf** beside **For you**. You can also hold Home in the app’s navigation bar.
+
+| Action | TV or Mac | Phone or tablet |
+| --- | --- | --- |
+| Next or previous | Down or Up | Swipe up or down |
+| Save to watchlist | Right | Swipe right |
+| Not interested | Left | Swipe left |
+| Pause or resume | OK | Tap the picture |
+| Options | Hold OK | Hold the picture or tap Options |
+| Leave | Back | Back |
+
+Open **Options** for Watch now, Like, Love, More like this, Details, a runtime limit or Watch Together. You can undo your last dislike during the current visit. Watch Together uses the selected viewers’ Likes and Loves and excludes anyone’s dislikes. New ratings and saves belong to the active profile.
+
+The feed ranks titles on your device. Finishing a trailer nudges similar picks up. Moving on within three seconds nudges them down. Trailer history stays out of Continue Watching. With cloud sync enabled, your profile remembers the most recent 1,000 trailer titles across devices. No paid recommendation service is required.
+
+The player prepares the next two trailers in advance. It skips unavailable clips and checks series trailer labels for later seasons and episode spoilers. Labels can be incomplete, so some titles may be skipped and spoiler filtering is best effort.
 
 ## Playback and profile switching
 
