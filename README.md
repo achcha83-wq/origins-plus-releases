@@ -9,11 +9,14 @@ Watch your Stremio add-ons and browse live TV with your own Xtream Codes account
 | Device | Installer | Setup |
 | --- | --- | --- |
 | LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/tv.stremioorigin.iptv_1.2.30_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Samsung TV with Tizen | [Samsung TPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30-samsung/Origins-Plus-1.2.30-Samsung-TV.tpk) | [Sign and install for your TV](tizen/docs/install.md) |
 | Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
 | Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 | Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
 [Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-SHA256.txt)
+
+Samsung owners can use [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) to sign the portable TPK for their TV in Developer Mode. Keep the author certificate for updates.
 
 ## First launch
 
@@ -21,7 +24,7 @@ A new installation starts without accounts, profiles, personal settings, playlis
 
 **All channels** is the default. To limit the guide on one device, choose **Channels → UK + Greece** in the Xtream Codes setup and select **Connect**. Other devices keep their own choice.
 
-The app stores IPTV credentials in a separate local file on your device. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
+The app stores IPTV credentials separately on your device. Restoring an encrypted IPTV login from your account is separate from syncing your profiles. Use **Remove account** to clear it. Keep your device data private and leave credentials, login codes and personal screenshots out of public issues.
 
 ## Trailer Surf
 
@@ -130,6 +133,6 @@ The [Apple Silicon build and pairing notes](macos/README.md) describe the local 
 
 Install the newer package for the same platform over your existing copy to keep its local settings. New builds appear on [Releases](https://github.com/achcha83-wq/origins-plus-releases/releases). You choose when to install them.
 
-Origins+ is an independent, unofficial fork of Stremio Origin for [LG webOS](https://github.com/stremio-origin/webos), [Android TV](https://github.com/stremio-origin/androidtv) and [Android mobile](https://github.com/stremio-origin/android-phone). It is unaffiliated with Stremio. Changes include native Xtream Codes support, a TV guide, loading trivia and separate app identities.
+Origins+ is an independent, unofficial fork of Stremio Origin for [LG webOS](https://github.com/stremio-origin/webos), [Samsung Tizen](https://github.com/stremio-origin/tizen), [Android TV](https://github.com/stremio-origin/androidtv) and [Android mobile](https://github.com/stremio-origin/android-phone). It is unaffiliated with Stremio. Changes include native Xtream Codes support, a TV guide, loading trivia and separate app identities.
 
-See [webOS](webos/), [Android TV](androidtv/) and [Android mobile](android-phone/) for platform code, credits and third-party notices. The corresponding source for each release is tagged with its version. [GPL-3.0](LICENSE).
+See [webOS](webos/), [Samsung Tizen](tizen/), [Android TV](androidtv/) and [Android mobile](android-phone/) for platform code, credits and third-party notices. The corresponding source for each release is tagged with its version. [GPL-3.0](LICENSE).

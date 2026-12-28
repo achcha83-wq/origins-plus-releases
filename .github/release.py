@@ -32,13 +32,14 @@ def publish():
         raise ValueError("Superseded handoff")
     if run("git", "show", "-s", "--format=%P", commit) != source:
         raise ValueError("Delivery must have the current source as its only parent")
-    for app in ("webos", "androidtv", "android-phone"):
+    for app in ("webos", "androidtv", "android-phone", "tizen"):
         if json.loads(Path(app, "pkg/appinfo.json").read_text())["version"] != version:
             raise ValueError("Mismatched source version")
     prefix = "Origins-Plus-" + version + "-"
     manifest = prefix + "SHA256.txt"
     names = [prefix + target + ".apk" for target in ("Android-TV", "Mobile-arm64-v8a", "Mobile-armeabi-v7a")]
     names.append(f"tv.stremioorigin.iptv_{version}_arm.ipk")
+    names.append(prefix + "Samsung-TV.tpk")
     changes = run("git", "diff", "--name-status", source, commit).splitlines()
     if sorted(changes) != sorted("A\tinstallers/" + name for name in names + [manifest]):
         raise ValueError("Unexpected delivery contents")
@@ -55,7 +56,7 @@ def publish():
         url = os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"]
         text = Path("README.md").read_text().split("## Download " + version + "\n", 1)[1]
         text = "Choose your installer below.\n" + text.split("## Updates and source")[0]
-        for directory in ("webos", "androidtv", "android-phone"):
+        for directory in ("webos", "androidtv", "android-phone", "tizen"):
             text = text.replace("](" + directory + "/", f"]({url}/blob/{tag}/{directory}/")
         releases = json.loads(run("gh", "release", "list", "--limit", "100", "--json", "tagName,isDraft"))
         prior = next((r for r in releases if r["tagName"] == tag), None)
