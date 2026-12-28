@@ -1,0 +1,26 @@
+{
+  "version": "1.2.30",
+  "items": [
+    {
+      "icon": "wn_people",
+      "title": "Live TV",
+      "text": "Connect your own Xtream Codes account to browse the programme guide, search channels and save favourites."
+    },
+    {
+      "icon": "pf_edit",
+      "title": "Profiles and cloud sync",
+      "text": "Sync profiles and settings across your devices. Restore your saved IPTV login separately."
+    },
+    {
+      "icon": "ps_picture",
+      "title": "What can I watch tonight?",
+      "text": "Try Watch Together, Hidden Gems and Trailer Surf, or filter picks by mood and time."
+    }
+  ],
+  "support": {
+    "title": "Thank you",
+    "message": "Thank you!",
+    "url": "https://ko-fi.com/simussu",
+    "github": "https://github.com/stremio-origin/tizen"
+  }
+}

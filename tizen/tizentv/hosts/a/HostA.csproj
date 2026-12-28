@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Host A: Samsung TVs on Tizen 4.0 to 5.5, and the package's entry: on those sets it runs at once (nothing in front of
+       it, as the reference's package for them); on newer ones its entry hands over to the picker (../../start/), built in
+       here, which loads host B, C or D from the files beside it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen40</TargetFramework>
+    <RootNamespace>StremioOrigin</RootNamespace>
+    <AssemblyName>StremioOrigin.HostA</AssemblyName>
+    <StartupObject>StremioOrigin.Program</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TizenCreateTpkOnBuild>false</TizenCreateTpkOnBuild>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <DefineConstants Condition="'$(SbNetLog)' == 'true'">$(DefineConstants);SB_NETLOG</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Program.cs" />
+    <Compile Include="../../StartTrace.cs" />
+    <Compile Include="../../FailText.cs" />
+    <Compile Include="../../TvKeyboard.cs" />
+    <Compile Include="../../start/StartCode.cs" />
+    <Compile Include="../../start/Qr.cs" />
+    <Compile Include="../../start/FailLayout.cs" />
+    <Compile Include="../../start/LastLog.cs" />
+    <!-- the picker, for the newer sets: this host is the package's entry and hands them over before any window -->
+    <Compile Include="../../start/Picker.cs" />
+    <Compile Include="../../start/HostChoice.cs" />
+    <Compile Include="../../start/Cores.cs" />
+    <Compile Include="../../start/ErrorScreen.cs" />
+    <Compile Include="$(SbDevDir)/DevNet.cs" Condition="'$(SbNetLog)' == 'true'" />
+    <PackageReference Include="Tizen.NET" Version="4.0.*"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
+    <PackageReference Include="Tizen.NET.Sdk" Version="1.1.*" />
+    <PackageReference Include="Tizen.NET.TV" Version="4.4.0.1341"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
+  </ItemGroup>
+</Project>

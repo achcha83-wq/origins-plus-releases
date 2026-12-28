@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Origin Check: a separate small app that reads what this TV is and shows it as one code to scan. Built the way the
+       picker is (Tizen 4 level, the scene toolkit, one picture on screen), the start every Samsung set has run so far. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen40</TargetFramework>
+    <RootNamespace>OriginCheck</RootNamespace>
+    <AssemblyName>OriginCheck</AssemblyName>
+    <StartupObject>OriginCheck.Check</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Check.cs" />
+    <Compile Include="../tizentv/start/Qr.cs" />
+    <Compile Include="../tizentv/start/FailLayout.cs" />
+    <PackageReference Include="Tizen.NET" Version="4.0.*"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
+    <PackageReference Include="Tizen.NET.Sdk" Version="1.1.*" />
+  </ItemGroup>
+</Project>
