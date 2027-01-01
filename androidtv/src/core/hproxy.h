@@ -11,8 +11,10 @@ int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char 
 /* Revoke local addresses belonging to a disconnected account. */
 int hproxy_live_url(const char *url, char *out, size_t cap);
 int hproxy_is_live_url(const char *localUrl);
+/* A local classification on TV, the last HTTP status on mobile. */
 int hproxy_live_reason(const char *localUrl);
 void hproxy_forget_live(void);
+void hproxy_live_playback(const char *localUrl);
 
 /* A file the TV plays through here so the app sees its bytes as they pass (the subtitle reader takes its subtitle
    blocks from them: no second download beside the film). A new local address each call; the tap's ud is held (ref +1)

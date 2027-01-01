@@ -47,3 +47,12 @@ int qr_draw(const char *text, float x, float y, float size, float radius, float 
   gfx_alpha_tex(c->tex, x + pad, y + pad, inner, inner, RGB(0, 0, 0));
   return 1;
 }
+
+/* Discard the transient pairing texture and its text after one scan. */
+void qr_forget_guest(void) {
+  for (int i = 0; i < 4; ++i) {
+    if (strncmp(cache[i].text, "OPG1:", 5)) continue;
+    if (cache[i].tex) gfx_tex_free(cache[i].tex);
+    memset(&cache[i], 0, sizeof cache[i]);
+  }
+}

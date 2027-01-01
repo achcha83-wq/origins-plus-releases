@@ -14,6 +14,7 @@
 #include <math.h>
 #include "core/surf.h"
 #include "phone/phone.h"
+#include "phone/live_swipe.h"
 #include "core/p2p.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -122,7 +123,15 @@ static void a_back(int a, int b) { (void)a; (void)b; if (infoRow >= 0) { infoRow
    there once one is connected); a finished download: served from the phone (phone/lanfile.c); one still coming, played
    through the phone's own server: its own link (the TV can't reach that address) */
 static void a_tv(int a, int b) { (void)a; (void)b; keep(); Item it; char vid[SB_VID]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) { cast_open(); return; }
-  Stream s2 = *st; if (!strncmp(s2.url, "file:", 5) || !strncmp(s2.url, "http://127.0.0.1", 16)) { extern const Dl *ph_dl_find(const char *id, const char *vid); const Dl *d = ph_dl_find(it.id, vid); if (!strncmp(s2.url, "file://", 7) && d && d->state == DL_DONE) { /* (its file, as it is) */ } else if (d && d->url[0]) { snprintf(s2.url, sizeof s2.url, "%s", d->url); s2.p2p = !strncmp(d->url, "p2p://", 6); } else if (!cast_connected()) { cast_open(); return; } }
+#ifdef __ANDROID__
+  /* A paired receiver resolves the title itself. A direct receiver gets
+     only the current media through the session-scoped phone relay. */
+  if (!cast_connected() && (!strcmp(it.type, "movie") || !strcmp(it.type, "series"))) {
+    cast_queue_title(it.type, it.id, vid, player_time());
+    return;
+  }
+#endif
+  Stream s2 = *st; if (strncmp(it.id, "xc:", 3) && (!strncmp(s2.url, "file:", 5) || !strncmp(s2.url, "http://127.0.0.1", 16))) { extern const Dl *ph_dl_find(const char *id, const char *vid); const Dl *d = ph_dl_find(it.id, vid); if (!strncmp(s2.url, "file://", 7) && d && d->state == DL_DONE) { /* (its file, as it is) */ } else if (d && d->url[0]) { snprintf(s2.url, sizeof s2.url, "%s", d->url); s2.p2p = !strncmp(d->url, "p2p://", 6); } else if (!cast_connected()) { cast_queue_title(it.type, it.id, vid, player_time()); return; } }
   pplat_haptic_k(HK_TICK, 0.6f); if (!cast_connected()) { cast_play(&s2, it.type, it.id, vid, player_time()); return; }
   int r = cast_from_player(&s2, it.type, it.id, vid, player_time()); if (r < 0) return; /* (not sent, said why: the film goes on here) */ if (!r) { cast_open(); return; } player_back(); } /* (on the TV now: the phone's player gives way) */
 extern int player_now(Item *it, char *vid, size_t vcap, const Stream **st);
@@ -877,7 +886,12 @@ int phone_player_finger(const SDL_Event *e) {
     if (G.mode == 6) { if (Z.two) { Z.two = 0; char m[16]; void video_pinch_end(float k, char *out, size_t cap); video_pinch_end(hypotf(Z.x2 - x, Z.y2 - y) / Z.d0, m, sizeof m); pinch_set(m); } G.mode = 0; return 1; }
     if (G.mode == 4) { seek_here(sp_snap(scrubT)); G.mode = 0; keep(); return 1; } /* (lands on the picture shown, its keyframe: libVLC's fast seek goes straight there) */
     if (G.mode == 31) { tabV.drag = 0; tabV.vel = now - G.lt > 0.08 ? 0 : G.vel; G.mode = 0; if (moved) return 1; }
-    if (G.mode == 30) { G.mode = 0; float dx = x - G.x0, v = (float)(now - G.lt) < 0.08f && now > G.t0 ? dx / (float)(now - G.t0) : 0; if (fabsf(dx) > SB_W * 0.12f || fabsf(v) > 900) { live_zap(dx < 0 ? 1 : -1); pplat_haptic_k(HK_CLICK, 0.7f); } return 1; } /* far or fast enough: right to left the next one */
+    if (G.mode == 30) {
+      G.mode = 0;
+      int step = live_swipe_step(x - G.x0, SB_W, now - G.t0, now - G.lt);
+      if (step) { live_zap(step); pplat_haptic_k(HK_CLICK, 0.7f); }
+      return 1;
+    }
     if (G.mode == 5) { dragV->drag = 0; dragV->vel = now - G.lt > 0.08 ? 0 : G.vel; G.mode = 0; if (moved) return 1; }
     if (G.mode == 1) { seek_here(sp_snap(scrubT)); tween_to(&bubA, 0, 0.25f, EASE_CSS_EASE); G.mode = 0; keep(); return 1; }
     if (G.mode >= 2) { lvl_apply(1); tween_to(&lvlA, 0, 0.4f, EASE_CSS_EASE); G.mode = 0; return 1; }

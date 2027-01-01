@@ -224,9 +224,17 @@ static void lg_close(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
 static void lg_draw(float a) {
   if (LG.state == 0) { char o[16]; int st = applog_share_state(o, sizeof o); if (st == 1 && strlen(o) == 12) { LG.state = 1; snprintf(LG.out, sizeof LG.out, "%s", o); snprintf(S.code, sizeof S.code, "%s", o); } else if (st < 0) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "%s", o); } }
   if (LG.state==3) {
-    float y=sheet_panel(588+INS_B,a), cw=SB_W-2*PAD;
+    char incident[200];
+    int live = !strcmp(RV[selectedReport],"live");
+    int recent = live && op_live_summary(incident,sizeof incident);
+    int extra = live ? 170 : 0;
+    float y=sheet_panel(588+extra+INS_B,a), cw=SB_W-2*PAD;
     text_draw(T(RL[selectedReport]),SB_W/2,y+44,F_H2,800,TXT,-0.2f,cw,ALIGN_CENTER);
-    text_draw_wrapped(T("Send encrypted app, platform and error details to Origins+? Kept for 30 days. No raw logs, logins or viewing history."),SB_W/2,y+136,cw-20,6,F_SMALL+1,500,TXT2,0,ALIGN_CENTER,34);
+    text_draw_wrapped(recent ? T("Send this incident and encrypted app diagnostics to Origins+? Kept for 30 days. No raw logs, logins or viewing history.") : T("Send encrypted app, platform and error details to Origins+? Kept for 30 days. No raw logs, logins or viewing history."),SB_W/2,y+136+extra,cw-20,6,F_SMALL+1,500,TXT2,0,ALIGN_CENTER,34);
+    if (extra) {
+      text_draw_wrapped(recent ? incident : T("No IPTV interruption recorded in the last 30 minutes of this app session."),SB_W/2,y+126,cw-16,4,F_SMALL+1,600,TXT,0,ALIGN_CENTER,34);
+      y += extra;
+    }
     button(PAD,y+360,cw,80,NULL,T("Send report"),1,lg_send,0,0);
     button(PAD,y+458,cw,80,NULL,T("Cancel"),0,lg_close,0,0);
     return;

@@ -368,7 +368,7 @@ static const char reportKey[] = "BCJ+dsSDzgkpNrLsNgAjnniR1cIClgckVhx6NavCvwPDRhp
 static const char reportEndpoint[] = "https://origins-plus-support.ach-cha83.workers.dev/v1/report";
 enum { R_VERSION, R_PLATFORM, R_REASON, R_SCREEN, R_AUTO, R_NETWORK, R_MEMORY,
        R_LIVE, R_GUIDE, R_ACCOUNT, R_FORMAT, R_TRIES, R_FAULT, R_SITE, R_FPS, R_CODEC, R_COUNT };
-typedef struct { unsigned v[R_COUNT]; } Snapshot;
+typedef struct { unsigned v[R_COUNT]; LiveIncident incident; } Snapshot;
 static Snapshot current;
 static pthread_mutex_t reportLock = PTHREAD_MUTEX_INITIALIZER;
 static int sending, state, background;
@@ -385,6 +385,123 @@ static unsigned status_group(int s) {
   if (s==401 || s==403 || s==404 || s==408 || s==429) return (unsigned)s;
   return s>=500 ? 500 : s>=400 ? 400 : 2;
 }
+static LiveTrace trace;
+static const char *const liveEvents[] = {
+  "None", "HTTP refusal", "Network timeout", "DNS failure", "Connection failed",
+  "TLS failure", "Transfer interrupted", "Stream ended upstream", "Playback stalled",
+  "Player reached end", "Player error", "Player reopened stream"
+};
+
+/* Snapshot under reportLock, log outside it. These fields are bounded codes
+   and relative seconds only, never the stream, channel or local proxy ID. */
+static void log_incident(LiveIncident d) {
+  if (!d.cause) return;
+  char text[172];
+  snprintf(text,sizeof text,"[live] %s at %us http=%u net=%u change=%u player=%u retries=%u resumed=%u",
+    liveEvents[d.cause],d.seconds,d.http,d.network,d.change,d.player,d.retries,d.resumed);
+  applog_line(text);
+}
+void op_live_begin(unsigned source, int format) {
+  pthread_mutex_lock(&reportLock);
+  ld_begin(&trace,source,format,SDL_GetTicks());
+  if (source) {
+    current.v[R_FORMAT] = format;
+    current.v[R_LIVE] = current.v[R_TRIES] = 0;
+  }
+  pthread_mutex_unlock(&reportLock);
+}
+void op_live_forget(void) {
+  pthread_mutex_lock(&reportLock);
+  ld_begin(&trace,0,0,SDL_GetTicks());
+  trace.last = (LiveIncident){0};
+  trace.incidentGeneration = trace.incidentSource = 0;
+  current.v[R_LIVE] = current.v[R_TRIES] = current.v[R_FORMAT] = 0;
+  pthread_mutex_unlock(&reportLock);
+}
+unsigned op_live_request(unsigned source, int retry) {
+  pthread_mutex_lock(&reportLock);
+  LiveIncident d = {0};
+  if (retry && source && trace.source == source && trace.format == 2 && trace.playing &&
+      trace.connected && (!ld_current(&trace,trace.incidentGeneration) || trace.last.resumed) &&
+      ld_event(&trace,trace.generation,LD_REOPEN,trace.http,SDL_GetTicks())) d = trace.last;
+  unsigned generation = ld_request(&trace,source,retry);
+  if (generation && retry && trace.incidentGeneration == generation && !trace.last.resumed) {
+    d = trace.last;
+    current.v[R_TRIES] = d.retries;
+  }
+  pthread_mutex_unlock(&reportLock);
+  log_incident(d);
+  return generation;
+}
+int op_live_current(unsigned generation) {
+  pthread_mutex_lock(&reportLock);
+  int active = ld_current(&trace,generation);
+  pthread_mutex_unlock(&reportLock);
+  return active;
+}
+int op_live_retry(unsigned generation) {
+  LiveIncident d = {0};
+  pthread_mutex_lock(&reportLock);
+  int active = ld_current(&trace,generation);
+  if (active) {
+    ld_request(&trace,trace.source,1);
+    d = trace.last;
+    current.v[R_TRIES] = d.retries;
+  }
+  pthread_mutex_unlock(&reportLock);
+  log_incident(d);
+  return active;
+}
+static unsigned live_http(int status) {
+  return status < 200 || (status >= 300 && status < 400) ? 0 : status_group(status);
+}
+void op_live_response(unsigned generation, int status) {
+  LiveIncident d = {0};
+  pthread_mutex_lock(&reportLock);
+  if (ld_current(&trace,generation)) {
+    current.v[R_LIVE] = trace.http = live_http(status);
+    if (trace.http == 1) ld_connected(&trace,generation);
+    if (status >= 400 && ld_event(&trace,generation,LD_HTTP,trace.http,SDL_GetTicks()))
+      d = trace.last;
+  }
+  pthread_mutex_unlock(&reportLock);
+  log_incident(d);
+}
+void op_live_event(unsigned generation, LiveEvent event, int status) {
+  LiveIncident d = {0};
+  pthread_mutex_lock(&reportLock);
+  if (ld_current(&trace,generation)) {
+    current.v[R_LIVE] = event == LD_EOF ? live_http(status) : 2;
+    if (ld_event(&trace,generation,event,live_http(status),SDL_GetTicks())) d = trace.last;
+  }
+  pthread_mutex_unlock(&reportLock);
+  log_incident(d);
+}
+void op_live_player(VidState state, int64_t position) {
+  LiveIncident d = {0};
+  pthread_mutex_lock(&reportLock);
+  if (ld_player(&trace,state,position,SDL_GetTicks())) d = trace.last;
+  pthread_mutex_unlock(&reportLock);
+  log_incident(d);
+}
+int op_live_summary(char *out, size_t cap) {
+  pthread_mutex_lock(&reportLock);
+  LiveIncident d = ld_recent(&trace,SDL_GetTicks()) ? trace.last : (LiveIncident){0};
+  pthread_mutex_unlock(&reportLock);
+  if (!d.cause) return 0;
+  char response[28] = "";
+  if (d.http >= 400) {
+    if (d.http == 400 || d.http == 500) snprintf(response,sizeof response," %uxx",d.http/100);
+    else snprintf(response,sizeof response," %u",d.http);
+  }
+  const char *network = d.network == 4 || d.change == 2 ? "Android reported offline" :
+    d.change ? "Network changed" : "No network change recorded";
+  snprintf(out,cap,"%s%s at %u:%02u · %s · %u%s %s%s",liveEvents[d.cause],response,
+    d.seconds/60,d.seconds%60,network,d.retries,d.retries == 3 ? "+" : "",
+    d.retries == 1 ? "retry" : "retries",d.resumed ? " · Clock resumed" : "");
+  return 1;
+}
+
 void op_status(int feature, int status) {
   pthread_mutex_lock(&reportLock);
   switch (feature) {
@@ -396,7 +513,8 @@ void op_status(int feature, int status) {
     case 6: current.v[R_MEMORY]=status<=0 ? 0 : status<100 ? 1 : status<300 ? 2 : status<700 ? 3 : 4; break;
     case 7: current.v[R_FPS]=status<=0 ? 0 : status<20 ? 1 : status<35 ? 2 : status<50 ? 3 : 4; break;
     case 8: current.v[R_CODEC]=status>=1 && status<=4 ? status : 0; break;
-    case 9: current.v[R_NETWORK]=status>=1 && status<=4 ? status : 0; break;
+    case 9: current.v[R_NETWORK]=status>=1 && status<=4 ? status : 0;
+            ld_network(&trace,current.v[R_NETWORK],SDL_GetTicks()); break;
     case 10: current.v[R_ACCOUNT]=3; break;
   }
   pthread_mutex_unlock(&reportLock);
@@ -433,6 +551,13 @@ static int encode_report(const Snapshot *snap,char out[720],char code[9]) {
   size_t n=2;
   for (int i=0;i<R_COUNT;i++) {
     int w=snprintf(text+n,sizeof text-n,",%u",v[i]);
+    if (w<0 || (size_t)w>=sizeof text-n-1) return 0;
+    n+=w;
+  }
+  const LiveIncident *d=&snap->incident;
+  if (d->cause) {
+    text[1]='2';
+    int w=snprintf(text+n,sizeof text-n,",%u,%u,%u,%u,%u",d->cause,d->seconds,d->change,d->resumed,d->player);
     if (w<0 || (size_t)w>=sizeof text-n-1) return 0;
     n+=w;
   }
@@ -473,6 +598,15 @@ static int begin_report(int automatic,unsigned fault,unsigned site) {
   snap->v[R_AUTO]=automatic!=0;
   snap->v[R_FAULT]=fault;
   snap->v[R_SITE]=site;
+  /* Only an explicit Live TV report can carry the incident. All automatic
+     reports and other problem categories keep the original wire format. */
+  if (!automatic && reason == 6 && ld_recent(&trace,SDL_GetTicks())) {
+    snap->incident = trace.last;
+    snap->v[R_NETWORK] = trace.last.network;
+    snap->v[R_LIVE] = trace.last.http;
+    snap->v[R_FORMAT] = trace.last.format;
+    snap->v[R_TRIES] = trace.last.retries;
+  }
   pthread_mutex_unlock(&reportLock);
   pthread_t worker;
   if (pthread_create(&worker,NULL,deliver,snap)) { free(snap); set_result(0,"unavailable"); return 0; }

@@ -4,17 +4,17 @@
 
 Watch your Stremio add-ons and browse live TV with your own Xtream Codes account. Origins+ includes a programme guide, channel search, favourites, and trivia about the movie or episode while it loads.
 
-## Download 1.2.30
+## Download 1.2.31
 
 | Device | Installer | Setup |
 | --- | --- | --- |
-| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/tv.stremioorigin.iptv_1.2.30_arm.ipk) | [LG instructions](webos/docs/install.md) |
-| Samsung TV with Tizen | [Samsung TPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30-samsung/Origins-Plus-1.2.30-Samsung-TV.tpk) | [Sign and install for your TV](tizen/docs/install.md) |
-| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
-| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
-| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| LG TV with webOS | [LG webOS IPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/tv.stremioorigin.iptv_1.2.31_arm.ipk) | [LG instructions](webos/docs/install.md) |
+| Samsung TV with Tizen | [Samsung TPK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/Origins-Plus-1.2.31-Samsung-TV.tpk) | [Sign and install for your TV](tizen/docs/install.md) |
+| Android TV, Fire TV or Fire TV Stick | [TV APK](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/Origins-Plus-1.2.31-Android-TV.apk) | [TV instructions](androidtv/docs/install.md) |
+| Android phone or tablet, 64-bit ARM | [Mobile APK · arm64-v8a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/Origins-Plus-1.2.31-Mobile-arm64-v8a.apk) | [Mobile instructions](android-phone/docs/install.md) |
+| Android phone or tablet, 32-bit ARM | [Mobile APK · armeabi-v7a](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/Origins-Plus-1.2.31-Mobile-armeabi-v7a.apk) | [Mobile instructions](android-phone/docs/install.md) |
 
-[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.30/Origins-Plus-1.2.30-SHA256.txt)
+[Latest release](https://github.com/achcha83-wq/origins-plus-releases/releases/latest) · [SHA-256 checksums](https://github.com/achcha83-wq/origins-plus-releases/releases/download/v1.2.31/Origins-Plus-1.2.31-SHA256.txt)
 
 Samsung owners can use [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) to sign the portable TPK for their TV in Developer Mode. Keep the author certificate for updates.
 

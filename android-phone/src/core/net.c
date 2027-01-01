@@ -437,7 +437,12 @@ static size_t pipe_data(char *p, size_t s, size_t n, void *ud) { PipeCtx *x = ud
 static int pipe_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { (void)a; (void)b; (void)c; (void)d; PipeCtx *x = ud; if (!x->sink(NULL, 0, x->ud)) { x->stopped = 1; return 1; } return 0; }
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) { return net_pipe_sync_ct(url, headers, head, hs, sink, ud, stallSec, 10000); }
 /* the same with its own connect time (a live channel's check: 3 s, so one server that hangs does not use the whole search) */
-int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec, long connectMs) {
+static _Thread_local int privateCast;
+void net_pipe_private_cast(void) { privateCast = 1; }
+
+static int pipe_request(const char *url, const char *headers, int head, NetHdrSink hs,
+                        NetSink sink, void *ud, int stallSec, long connectMs, LiveEvent *result) {
+  if (result) *result = LD_TRANSFER;
   if (!f_easy_init && !resolve()) return 0;
   CURL *c = f_easy_init(); if (!c) return 0;
   PipeCtx x = { hs, sink, ud, 0 }; struct curl_slist *sl = NULL;
@@ -450,10 +455,47 @@ int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink 
   f_easy_setopt(c, CURLOPT_USERAGENT, "Mozilla/5.0 (Web0S; Linux) StremioOrigin"); /* a User-Agent among the headers replaces it */
   if (head) f_easy_setopt(c, CURLOPT_NOBODY, 1L);
   if (sl) f_easy_setopt(c, CURLOPT_HTTPHEADER, sl);
+  /* The private relay never follows an HTTPS-to-HTTP redirect. This flag
+     belongs to this loopback worker only, including any live retries. */
+  if (privateCast) {
+#if LIBCURL_VERSION_NUM >= 0x075500
+    int blocked = f_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK ||
+                  f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK;
+#else
+    int blocked = f_easy_setopt(c, CURLOPT_PROTOCOLS, (long)CURLPROTO_HTTPS) != CURLE_OK ||
+                  f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)CURLPROTO_HTTPS) != CURLE_OK;
+#endif
+    if (blocked || strncasecmp(url, "https://", 8)) {
+      f_easy_cleanup(c);
+      if (sl) f_slist_free_all(sl);
+      if (pin) f_slist_free_all(pin);
+      free(hd);
+      return 0;
+    }
+  }
   if (caPath[0]) f_easy_setopt(c, CURLOPT_CAINFO, caPath);
-  CURLcode rc = f_easy_perform(c); long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code); f_easy_cleanup(c); if (sl) f_slist_free_all(sl); free(hd); if (pin) f_slist_free_all(pin); log_fail(rc, url);
+  CURLcode rc = f_easy_perform(c); long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code); f_easy_cleanup(c); if (sl) f_slist_free_all(sl); free(hd); if (pin) f_slist_free_all(pin);
+  if (!result) log_fail(rc, url);
+  else if (x.stopped) *result = LD_NONE; /* the local player closed the socket */
+  else if (code >= 400) *result = LD_HTTP;
+  else switch (rc) {
+    case CURLE_OK: *result = LD_NONE; break;
+    case CURLE_COULDNT_RESOLVE_HOST: *result = LD_DNS; break;
+    case CURLE_COULDNT_CONNECT: *result = LD_CONNECT; break;
+    case CURLE_OPERATION_TIMEDOUT: *result = LD_TIMEOUT; break;
+    case CURLE_SSL_CONNECT_ERROR:
+    case CURLE_PEER_FAILED_VERIFICATION: *result = LD_TLS; break;
+    default: *result = LD_TRANSFER; break;
+  }
   if (x.stopped) return -1;
   return rc == CURLE_OK ? (int)code : 0;
+}
+int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec, long connectMs) {
+  return pipe_request(url,headers,head,hs,sink,ud,stallSec,connectMs,NULL);
+}
+int net_pipe_live(const char *url, const char *headers, int head, NetHdrSink hs,
+                  NetSink sink, void *ud, LiveEvent *result) {
+  return pipe_request(url,headers,head,hs,sink,ud,5,4500,result);
 }
 
 /* ---- ranged reads ---------------------------------------------------------------------------- */

@@ -4,6 +4,7 @@
 #ifndef SB_NET_H
 #define SB_NET_H
 #include <stddef.h>
+#include "core/crashrep.h"
 
 /* status: HTTP status (200..), 0 = network failure, -1 = cancelled. body is NUL-terminated for
    convenience (len excludes the NUL) and is freed after the callback returns. */
@@ -50,6 +51,9 @@ int      net_stream_sync(const char *url, int timeoutMs, NetSink sink, void *ud)
    stallSec seconds without a byte. Worker threads only. The HTTP status, 0 when it failed, -1 when the sink stopped it */
 typedef void (*NetHdrSink)(const char *line, void *ud);
 int      net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec);
+/* Only the live relay requests a classified result. No request details are logged. */
+int net_pipe_live(const char *url, const char *headers, int head, NetHdrSink hs,
+                  NetSink sink, void *ud, LiveEvent *result);
 int      net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec, long connectMs); /* connectMs: its own connect time */
 
 /* Ranged reads on one kept-alive connection (worker threads only: it blocks). net_range_get reads

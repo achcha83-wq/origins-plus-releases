@@ -125,7 +125,7 @@ public class MainActivity extends SDLActivity {
     /* the native app ended for good (the task swiped away): the services that kept it running in the background end too,
        their notifications with them, then the process, so that opening the app again starts a fresh one (a second run
        of the native side in this process would find it as the first left it) */
-    public static void appEnded() { final Context c = appCtx; if (c == null) return;
+    public static void appEnded() { liveTVStatus(-1); final Context c = appCtx; if (c == null) return;
         try { CastService.running = false; c.stopService(new android.content.Intent(c, CastService.class)); } catch (Throwable e) { }
         try { DownloadService.running = false; c.stopService(new android.content.Intent(c, DownloadService.class)); } catch (Throwable e) { }
         try { android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); if (nm != null) { nm.cancel(CastService.ID); nm.cancel(DownloadService.ID); } } catch (Throwable e) { }
@@ -134,6 +134,7 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         if (self == this) {
+            liveTVStatus(-1);
             self = null;
         }
         super.onDestroy();
@@ -448,7 +449,7 @@ public class MainActivity extends SDLActivity {
         } catch (Throwable t) { nativeLog("[field] hide failed: " + t); } }); }
 
     /* the video plane, for the native player (found through this class: the native thread sees the app's classes from here) */
-    public static void vLoad(String url, String headers, long startMs) { VideoPlane.load(url, headers, startMs); }
+    public static void vLoad(String url, String headers, long startMs, boolean xtream) { VideoPlane.load(url, headers, startMs, xtream); }
     public static void vRate(float r) { VideoPlane.rate(r); }
     public static void vAspect(String a, float scale) { VideoPlane.aspect(a, scale); }
     public static void vPinch(float k) { VideoPlane.pinch(k); }
@@ -594,6 +595,57 @@ public class MainActivity extends SDLActivity {
         Intent intent = new Intent(Intent.ACTION_VIEW); intent.setDataAndType(Uri.parse(url), "video/*"); intent.putExtra("title", intent.getStringExtra("title") == null ? title : title); intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (pkg != null && !pkg.isEmpty()) { Intent d = new Intent(intent); d.setPackage(pkg); try { a.startActivity(d); return true; } catch (Exception e) { } }
         try { a.startActivity(Intent.createChooser(intent, "Play with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; } catch (Exception e) { return false; }
+    }
+
+    // An IP can identify a different TV after a network switch.
+    public static long castNetwork() {
+        MainActivity a = self;
+        if (a == null) return -1;
+        android.net.ConnectivityManager cm = a.getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network current = cm.getActiveNetwork();
+        return current == null ? 0 : current.getNetworkHandle();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (!CastScanner.permission(code, results)) super.onRequestPermissionsResult(code, names, results);
+    }
+
+    public static synchronized void castPointer(int x, int y) {
+        if (renderer != null) renderer.move(x, y);
+    }
+
+    private static LiveRenderer renderer;
+    public static synchronized boolean startLiveTV(String peer, String local, String media, String desc, String source, int startSeconds, int guestPort) {
+        if (guestPort == -1) return renderer != null && renderer.retune(source);
+        if (renderer != null) renderer.finish(0);
+        GuestCast guest = guestPort > 0 ? new GuestCast(peer, guestPort, local, new CastScanner(self)) : null;
+        renderer = new LiveRenderer(peer, local, media, desc, source, startSeconds, guest);
+        new Thread(renderer, "Live TV receiver").start();
+        return true;
+    }
+
+    public static synchronized int liveTVStatus(int command) {
+        if (renderer == null) return 0;
+        if (command < 0) {
+            renderer.finish(0);
+            renderer = null;
+            return 0;
+        }
+        if (command == 1) renderer.releasePhone();
+        if (command > 1) return renderer.action(command);
+        return renderer.status();
+    }
+
+    // Android owns the destination picker and asks the user before screen sharing.
+    public static boolean openCastSettings() {
+        MainActivity activity = self;
+        if (activity == null || activity.isFinishing()) return false;
+        try {
+            activity.startActivity(new Intent(android.provider.Settings.ACTION_CAST_SETTINGS));
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     public static boolean openUrl(String url) {

@@ -1,6 +1,7 @@
 /* Cast receiver (cast.h). Everything happens in cast_tick on the main thread over non-blocking sockets: the
    discovery answer, the WebSocket handshake and frames, pairing, the commands and the state sent back. */
 #include "core/cast.h"
+#include "core/guest_cast.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,9 +27,9 @@
 #define MAXC 4
 #define INCAP 65536
 #define OUTCAP 32768
-#define MAXTOK 8
+#include "cast_media.h"
 
-typedef struct { int fd, ws, auth; char *in; int inN; char *out; int outN; int lastS; double lastAt, heardAt, pingAt; char *msg; int msgN, msgOp; unsigned trHash; char pname[48], sid[8]; } Client; /* sid: the session's id, logged here and told to the phone (both reports name it) */ /* pname: the phone's name, from its hello */ /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
+typedef struct { int fd, ws, auth; char *in; int inN; char *out; int outN; int lastS; double lastAt, heardAt, pingAt, expires; char *msg; int msgN, msgOp; unsigned trHash; char pname[48], sid[8]; } Client; /* sid: the session's id, logged here and told to the phone (both reports name it) */ /* pname: the phone's name, from its hello */ /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
 static CastHooks H; static int udp = -1, lis = -1, on; static Client C[MAXC];
 static char tvId[40], mac[24], code[8]; static int codeFor = -1, wrong; static double codeAt, lockUntil;
 
@@ -74,18 +75,6 @@ static void ids(void) {
     if (mac[0]) break; }
   freeifaddrs(ifs);
 }
-static int token_ok(const char *t) {
-  if (!t || strlen(t) != 32) return 0; const char *l = H.get("castTokens", "");
-  for (const char *p = l; (p = strstr(p, t)); p += 32) if ((p == l || p[-1] == ',') && (p[32] == 0 || p[32] == ',')) return 1;
-  return 0;
-}
-static void token_new(char out[33]) {
-  unsigned char b[16]; if (!rnd(b, 16)) { out[0] = 0; return; } hex(b, 16, out);
-  const char *l = H.get("castTokens", ""); char nl[MAXTOK * 33 + 8]; snprintf(nl, sizeof nl, "%s", out);
-  int n = 1; for (const char *p = l; *p && n < MAXTOK; ) { size_t k = strcspn(p, ","); if (k == 32) { size_t at = strlen(nl); snprintf(nl + at, sizeof nl - at, ",%.32s", p); n++; } p += k; if (*p == ',') p++; } /* newest first, the oldest let go */
-  H.set("castTokens", nl);
-}
-
 /* ---- sending ---- */
 static void flush(Client *c) {
   while (c->outN > 0) { ssize_t k = send(c->fd, c->out, (size_t)c->outN, SEND_FLAGS); if (k <= 0) return; memmove(c->out, c->out + k, (size_t)(c->outN - k)); c->outN -= (int)k; } }
@@ -102,7 +91,7 @@ static void send_err(Client *c, const char *msg) { cJSON *j = cJSON_CreateObject
 
 void cast_error(const char *msg, const char *code, const char *id, int back) {
   for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0 && C[i].auth) { cJSON *j = cJSON_CreateObject(); cJSON_AddStringToObject(j, "t", "error"); cJSON_AddStringToObject(j, "msg", msg ? msg : "");
-    if (code && *code) cJSON_AddStringToObject(j, "code", code); if (id && *id) cJSON_AddStringToObject(j, "id", id); cJSON_AddNumberToObject(j, "back", back ? 1 : 0); send_json(&C[i], j); C[i].lastS = -1; } /* (the state right after it, at once) */
+    if (code && *code) cJSON_AddStringToObject(j, "code", code); if (cast_media_channel(id)) cJSON_AddStringToObject(j, "id", id); cJSON_AddNumberToObject(j, "back", back ? 1 : 0); send_json(&C[i], j); C[i].lastS = -1; } /* (the state right after it, at once) */
 }
 int cast_phones(void) { int n = 0; for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0 && C[i].auth) n++; return n; }
 static void pairing_end(void) { if (codeFor >= 0) { codeFor = -1; code[0] = 0; if (H.pairing) H.pairing(""); } }
@@ -118,58 +107,73 @@ static const char *js(const cJSON *o, const char *k) { const cJSON *v = cJSON_Ge
 static double json_num(const cJSON *o, const char *k) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0; }
 static void on_msg(Client *c, const char *s) {
   cJSON *j = cJSON_Parse(s); if (!j) return; const char *t = js(j, "t"); double now = mono();
-  if (!strcmp(t, "pair")) {
+  /* Authorise only this socket with a short-lived code on the TV.
+     Legacy sign-in, profile transfer and bearer tokens are not accepted. */
+  if (!c->auth && !strcmp(t, "control")) {
     const char *cd = js(j, "code");
-    if (now < lockUntil) send_err(c, "locked");
-    else if (!*cd) { unsigned char b[2]; if (!rnd(b, 2)) send_err(c, "locked"); else { snprintf(code, sizeof code, "%04d", ((b[0] << 8) | b[1]) % 10000); codeFor = (int)(c - C); codeAt = now; wrong = 0;
-      fprintf(stderr, "[cast] pairing asked%s%s\n", getenv("SB_CAST_DEBUG") ? ", code " : "", getenv("SB_CAST_DEBUG") ? code : ""); /* (the code itself only in development) */ if (H.pairing) H.pairing(code); } }
-    else if (codeFor == (int)(c - C) && !strcmp(cd, code)) { char tok[33]; token_new(tok); pairing_end(); wrong = 0;
-      cJSON *r = cJSON_CreateObject(); cJSON_AddStringToObject(r, "t", "paired"); cJSON_AddStringToObject(r, "token", tok); send_json(c, r); fprintf(stderr, "[cast] paired\n"); }
-    else { if (++wrong >= 3) { lockUntil = now + 60; pairing_end(); wrong = 0; send_err(c, "locked"); } else send_err(c, "wrong code"); }
-  } else if (!strcmp(t, "hello")) {
-    if (token_ok(js(j, "token"))) { c->auth = 1; c->lastS = -1; { static const char A[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; unsigned r = (unsigned)time(NULL) ^ (unsigned)rand() ^ (unsigned)(uintptr_t)c; for (int q = 0; q < 4; q++) { c->sid[q] = A[r % 32]; r = r / 32 * 2654435761u + (unsigned)q; } c->sid[4] = 0; } snprintf(c->pname, sizeof c->pname, "%s", *js(j, "name") ? js(j, "name") : js(j, "device")); cJSON *r = cJSON_CreateObject(); cJSON_AddStringToObject(r, "t", "ready"); cJSON_AddStringToObject(r, "name", H.name ? H.name() : "TV"); cJSON_AddStringToObject(r, "session", c->sid); /* (the phone logs it too: its report and this TV's match) */
-      if (H.playbest) { cJSON *cp = cJSON_AddArrayToObject(r, "caps"); cJSON_AddItemToArray(cp, cJSON_CreateString("best")); if (H.previews) cJSON_AddItemToArray(cp, cJSON_CreateString("previews")); if (H.prof) cJSON_AddItemToArray(cp, cJSON_CreateString("profiles")); } /* (the phone sends playbest only to a TV that says so) */
+    int slot = (int)(c - C);
+    if (guest_ticket() || guest_active() || now < lockUntil || (codeFor >= 0 && codeFor != slot)) send_err(c, "locked");
+    else if (!*cd) {
+      unsigned char b[2];
+      if (codeFor == slot || !rnd(b, 2)) send_err(c, "locked");
+      else {
+        snprintf(code, sizeof code, "%04d", ((b[0] << 8) | b[1]) % 10000);
+        codeFor = slot;
+        codeAt = now;
+        if (H.pairing) H.pairing(code);
+      }
+    } else if (codeFor == slot && now - codeAt < 120 && !strcmp(cd, code)) {
+      pairing_end();
+      wrong = 0;
+      c->auth = 1;
+      c->expires = now + 6 * 3600;
+      c->lastS = -1;
+      c->trHash = 0;
+      cJSON *r = cJSON_CreateObject();
+      cJSON_AddStringToObject(r, "t", "ready");
+      if (H.guest && H.guest()) cJSON_AddTrueToObject(r, "guest");
+      cJSON *caps = cJSON_AddArrayToObject(r, "caps");
+      if (H.playbest) cJSON_AddItemToArray(caps, cJSON_CreateString("best"));
+      cJSON_AddItemToArray(caps, cJSON_CreateString("controls-only"));
       send_json(c, r);
-      fprintf(stderr, "[cast] session %s: %s connected\n", c->sid, c->pname[0] ? "a phone" : "a phone (no name)"); if (H.connected) H.connected(cast_phones()); }
-    else { send_t(c, "denied"); drop(c); }
-  } else if (c->auth) {
-    if (strcmp(t, "key") && strcmp(t, "tracks?") && strcmp(t, "ping") && strcmp(t, "pong")) fprintf(stderr, "[cast] %s: %s\n", c->sid, t); /* (the phone's commands in the log under the session, keys left out) */
-    if (!strcmp(t, "play")) {
-      CastSub subs[16]; int ns = 0; const cJSON *sl = cJSON_GetObjectItemCaseSensitive(j, "subs"), *e;
-      cJSON_ArrayForEach(e, sl) { if (ns < 16 && *js(e, "url")) { subs[ns].url = js(e, "url"); subs[ns].lang = js(e, "lang"); ns++; } }
+      if (H.connected) H.connected(cast_phones());
+    } else if (++wrong >= 3) {
+      lockUntil = now + 60;
+      wrong = 0;
+      pairing_end();
+      send_err(c, "locked");
+    } else send_err(c, "wrong code");
+  } else if (!c->auth) {
+    send_t(c, "denied");
+    drop(c);
+  } else {
+    if (H.guest && H.guest()) { cJSON_Delete(j); return; }
+    cJSON *allowed = cast_media_command(j);
+    cJSON_Delete(j);
+    if (!allowed) return;
+    j = allowed;
+    t = js(j, "t");
+    if (!strcmp(t, "pointer")) {
+      if (H.pointer) H.pointer((int)json_num(j, "x"), (int)json_num(j, "y"),
+                              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "click")));
+    } else if (!strcmp(t, "play") || !strcmp(t, "playbest")) {
       const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "meta");
-      CastPlay p = { js(j, "url"), js(j, "title"), js(m, "type"), js(m, "id"), "", js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), subs, ns, js(j, "profile"), js(j, "pv") };
-      int chan = !strcmp(p.type, "tv") || !strcmp(p.type, "channel"); /* (a channel: no stream needed, the TV finds its own) */
-      if ((*p.url || (chan && *p.id)) && H.play) { fprintf(stderr, "[cast] play \"%s\" at %.0f s, %d subtitles\n", p.title, p.pos, ns); H.play(&p); }
-      else send_err(c, "no url");
-    } else if (!strcmp(t, "playbest")) { /* the phone names the title; this TV picks its stream (its own best-stream rules: what this TV plays best) */
-      const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "meta");
-      CastPlay p = { "", js(j, "title"), js(m, "type"), js(m, "id"), js(m, "vid"), js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), NULL, 0, js(j, "profile") };
-      if (*p.id && H.playbest) { fprintf(stderr, "[cast] playbest \"%s\" (%s) at %.0f s\n", p.title, *p.vid ? p.vid : p.id, p.pos); H.playbest(&p); }
-      else send_err(c, "no id");
+      int live = !strcmp(t, "play");
+      CastPlay p = { "", live ? "Live TV" : "", js(m, "type"), js(m, "id"), js(m, "vid"),
+                     "", "", "", json_num(j, "pos"), 0, 0, NULL, 0, "", "" };
+      if (live && H.play) H.play(&p);
+      else if (!live && H.playbest) H.playbest(&p);
     } else if (!strcmp(t, "pause")) H.cmd(1, 0);
     else if (!strcmp(t, "resume")) H.cmd(2, 0);
     else if (!strcmp(t, "seek")) H.cmd(3, json_num(j, "pos"));
     else if (!strcmp(t, "stop")) H.cmd(4, 0);
     else if (!strcmp(t, "playnow")) H.cmd(5, 0); /* (the seek previews' wait: the film starts now, as OK on the TV) */
-    else if (!strcmp(t, "account")) { const cJSON *u = cJSON_GetObjectItemCaseSensitive(j, "user"); char *us = u ? cJSON_PrintUnformatted(u) : NULL;
-      if (H.account) H.account(js(j, "authKey"), us ? us : ""); free(us); }
-    else if (!strcmp(t, "settings")) { static const char *K[] = { "autoBest", "subsLang", "defaultAudioTrack", "enableDefaultAudioTrack", "subtitleSize", "subsColor", "subsBgStyle",
-        "subsOutlineColor", "subsAssStyle", "subsPosPct", "enableNextVideo", "bingeWatch", "seekStep", "aspectMode", "bgTrailer", "bgTrailerVol", "trailerPlace", "uiSound", "uiSoundVol", "accent", "ssDelay", "uiLang", "subsFont", "subsFontAr", "subsBright", "seekPreviews", "subsMode" }; /* (subsMode: the phone sent it and it was dropped here) */
-      /* (every setting the phone and the TV share, the language too; never one of this TV's own: its USB drive, Dolby Vision conversion) */
-      const cJSON *pr = cJSON_GetObjectItemCaseSensitive(j, "prefs");
-      for (int i = 0; i < (int)(sizeof K / sizeof *K); i++) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(pr, K[i]); if (cJSON_IsString(v) && strlen(v->valuestring) < 64 && H.pref) H.pref(K[i], v->valuestring); } }
-    else if (!strcmp(t, "pswitch")) { if (H.pswitch && H.prof) H.pswitch(js(j, "id"), c->pname); } /* the phone switched person: the TV follows (whos_remote_switch) */
-    else if (!strcmp(t, "profiles") || !strcmp(t, "plib") || !strcmp(t, "plibitems") || !strcmp(t, "pset") || !strcmp(t, "psetitems")) { /* profiles (core/profsync.c): what this TV answers, to this phone only */
-      cJSON *out = H.prof ? H.prof(t, j) : NULL, *e; if (out) { cJSON_ArrayForEach(e, out) { char *x = cJSON_PrintUnformatted(e); if (x) { send_frame(c, 1, x, (int)strlen(x)); free(x); } } cJSON_Delete(out); } }
     else if (!strcmp(t, "sub") || !strcmp(t, "audio")) { if (H.track) { H.track(t, js(j, "id"), 0); c->trHash = 0; } } /* (the new choice told back at once) */
     else if (!strcmp(t, "tracks?")) { char *tr = H.tracks ? H.tracks() : NULL; /* asked: the tracks now, or empty lists when nothing plays */
       const char *empty = "{\"t\":\"tracks\",\"subs\":[],\"audio\":[],\"sub\":\"off\",\"aud\":\"\"}"; const char *m = tr ? tr : empty; send_frame(c, 1, m, (int)strlen(m)); c->trHash = tr ? fnv(tr) : 0; free(tr); }
     else if (!strcmp(t, "subdelay")) { if (H.track) { H.track(t, "", (int)json_num(j, "ms")); c->trHash = 0; } }
     else if (!strcmp(t, "subsync")) { if (H.track) { H.track(t, "", 0); c->trHash = 0; } } /* (the subtitles synced to the speech, as the player's Sync; its progress told with the tracks) */
-    else if (!strcmp(t, "key")) { static const char *K[] = { "up", "down", "left", "right", "ok", "back", "home", "play", "pause" }; const char *k = js(j, "k");
-      for (int i = 0; i < 9; i++) if (!strcmp(k, K[i])) { if (H.key) H.key(CAST_K_UP + i); break; } }
-  } /* (anything else before hello: no answer) */
+  }
   cJSON_Delete(j);
 }
 
@@ -178,6 +182,28 @@ static int lan(const struct sockaddr_in *a) { uint32_t ip = ntohl(a->sin_addr.s_
   return (ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8 || (ip >> 16) == 0xA9FE || (ip >> 24) == 127; }
 static void handshake(Client *c) {
   c->in[c->inN] = 0; char *end = strstr(c->in, "\r\n\r\n"); if (!end) { if (c->inN > 8000) drop(c); return; }
+  if (!strncmp(c->in, "POST /guest/", 12)) {
+    char *path = c->in + 12, *space = strchr(path, ' ');
+    int allowed = 0, origin = 0;
+    for (char *l = strstr(path, "\r\n"); l && l < end; l = strstr(l + 2, "\r\n")) {
+      if (!strncasecmp(l + 2, "X-Origins-Cast: 1\r\n", 19)) allowed = 1;
+      if (!strncasecmp(l + 2, "Origin:", 7)) origin = 1;
+    }
+    struct sockaddr_in remote;
+    socklen_t len = sizeof remote;
+    char peer[INET_ADDRSTRLEN];
+    int ok = allowed && !origin && !cast_phones() && codeFor < 0 &&
+             space && space - path < 180 && !strncmp(space, " HTTP/1.1\r\n", 11) &&
+             !getpeername(c->fd, (struct sockaddr *)&remote, &len) && lan(&remote) &&
+             inet_ntop(AF_INET, &remote.sin_addr, peer, sizeof peer);
+    if (ok) { *space = 0; ok = guest_request(peer, path); }
+    const char *reply = ok ? "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n" :
+                             "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    put(c, reply, (int)strlen(reply));
+    drop(c);
+    return;
+  }
+  if (guest_ticket() || guest_active()) { drop(c); return; }
   char key[128] = "", ver[16] = ""; int up = 0; for (char *l = c->in; l && l < end; l = strstr(l, "\r\n") ? strstr(l, "\r\n") + 2 : NULL) {
     if (!strncasecmp(l, "Sec-WebSocket-Key:", 18)) { const char *v = l + 18; while (*v == ' ') v++; snprintf(key, sizeof key, "%.*s", (int)strcspn(v, "\r\n "), v); }
     else if (!strncasecmp(l, "Sec-WebSocket-Version:", 22)) { const char *v = l + 22; while (*v == ' ') v++; snprintf(ver, sizeof ver, "%.*s", (int)strcspn(v, "\r\n "), v); }
@@ -229,14 +255,13 @@ static void states(double now) {
     if (s < 0) { s = H.state ? H.state(&pos, &du, title, sizeof title) : CAST_IDLE; if (s < 0 || s > 6) s = 0; }
     if (s == c->lastS && (s == CAST_IDLE || s == CAST_ENDED || s == CAST_ERROR || now - c->lastAt < 1.0)) continue;
     c->lastS = s; c->lastAt = now; cJSON *j = cJSON_CreateObject(); cJSON_AddStringToObject(j, "t", "state"); cJSON_AddStringToObject(j, "s", S[s]);
-    cJSON_AddNumberToObject(j, "pos", (int)(pos * 10) / 10.0); cJSON_AddNumberToObject(j, "dur", (int)du); cJSON_AddStringToObject(j, "title", title);
-    if (id[0]) { cJSON_AddStringToObject(j, "type", ty); cJSON_AddStringToObject(j, "id", id); cJSON_AddStringToObject(j, "vid", vid); } /* (what plays: the phone's remote follows a change made on the TV) */
-    if (id[0] && H.chips) { cJSON *ca = cJSON_AddArrayToObject(j, "chips"); H.chips(ca); } /* (the player's own info line: the remote shows it as the TV does) */
-    if (id[0] && H.sync) { char sst[120] = ""; int sr = H.sync(sst, sizeof sst); cJSON_AddNumberToObject(j, "syncing", sr > 0); cJSON_AddStringToObject(j, "syncSt", sr >= 0 ? sst : ""); } /* (Sync's progress: with the state, never the whole tracks again) */
+    cJSON_AddNumberToObject(j, "pos", (int)(pos * 10) / 10.0); cJSON_AddNumberToObject(j, "dur", (int)du); cJSON_AddStringToObject(j, "title", cast_media_channel(id) ? "Live TV" : "Video");
+    if (cast_media_title(ty, id, vid) || (cast_media_channel(id) && !strcmp(ty, "tv"))) {
+      cJSON_AddStringToObject(j, "type", ty);
+      cJSON_AddStringToObject(j, "id", id);
+      if (strcmp(ty, "tv")) cJSON_AddStringToObject(j, "vid", vid);
+    }
     if (id[0] && H.previews) { int pc = 0, tg = 0, eta = 0; if (H.previews(&pc, &tg, &eta)) { cJSON *pv = cJSON_AddObjectToObject(j, "previews"); cJSON_AddNumberToObject(pv, "pct", pc); cJSON_AddNumberToObject(pv, "target", tg); cJSON_AddNumberToObject(pv, "eta", eta); } } /* (the film waits for its seek previews: the phone shows how far, and "playnow" starts it) */
-    if (id[0] && H.p2p) { const char *pl = H.p2p(); if (pl && *pl) cJSON_AddStringToObject(j, "p2p", pl); } /* (a torrent: its peers and speed, as the player's corner) */
-    if (id[0] && H.trakt && H.trakt()) cJSON_AddNumberToObject(j, "trakt", 1); /* (this TV tells Trakt about what plays: the phone does not) */
-    if (id[0] && H.info) { char inf[96] = ""; H.info(inf, sizeof inf); if (inf[0]) cJSON_AddStringToObject(j, "info", inf); } /* (the stream in a few words, under the remote's title) */
     send_json(c, j); }
 }
 
@@ -269,8 +294,8 @@ void cast_tick(void) {
   if (udp >= 0) for (int k = 0; k < 8; k++) { char b[64]; struct sockaddr_in from; socklen_t fl = sizeof from;
     ssize_t n = recvfrom(udp, b, sizeof b - 1, 0, (struct sockaddr *)&from, &fl); if (n <= 0) break; b[n] = 0;
     if (strncmp(b, "SBORIGIN?", 9) || !lan(&from)) continue;
-    char r[400]; int rn = snprintf(r, sizeof r, "{\"id\":\"%s\",\"name\":\"%s\",\"plat\":\"%s\",\"ver\":\"%s\",\"port\":%d,\"mac\":\"%s\",\"paired\":%s}\n",
-      tvId, H.name ? H.name() : "TV", H.plat, H.ver, CAST_WS_PORT, mac, H.get("castTokens", "")[0] ? "true" : "false");
+    char r[400]; int rn = snprintf(r, sizeof r, "{\"id\":\"%s\",\"name\":\"%s\",\"plat\":\"%s\",\"ver\":\"%s\",\"port\":%d,\"mac\":\"%s\",\"controlsOnly\":true,\"paired\":%s}\n",
+      tvId, H.name ? H.name() : "TV", H.plat, H.ver, CAST_WS_PORT, mac, "false");
     sendto(udp, r, (size_t)rn, 0, (struct sockaddr *)&from, fl); }
   if (lis >= 0) for (int k = 0; k < 2; k++) { struct sockaddr_in from; socklen_t fl = sizeof from; int fd = accept(lis, (struct sockaddr *)&from, &fl); if (fd < 0) break;
     int slot = -1; for (int i = 0; i < MAXC; i++) if (C[i].fd < 0) { slot = i; break; }
@@ -287,11 +312,12 @@ void cast_tick(void) {
       if (!c->ws) handshake(c); if (c->fd >= 0 && c->ws) frames(c); if (c->fd < 0) break; }
     if (c->fd < 0) continue;
     /* a phone gone without a word (out of Wi-Fi, asleep): pinged after 20 s of silence, let go after 60 (a socket never upgraded, after 10) */
+    if (c->auth && now >= c->expires) { drop(c); continue; }
     if (!c->ws && now - c->heardAt > 10) { drop(c); continue; }
     if (c->ws && now - c->heardAt > 60) { send_close(c, 1001); drop(c); continue; }
     if (c->ws && now - c->heardAt > 20 && now - c->pingAt > 20) { c->pingAt = now; send_frame(c, 9, "", 0); }
     flush(c); }
   if (codeFor >= 0 && now - codeAt > 120) pairing_end(); /* a code not typed in two minutes goes */
-  states(now); tracks(now);
+  if (!H.guest || !H.guest()) { states(now); tracks(now); }
 }
-void cast_stop(void) { for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0) drop(&C[i]); if (udp >= 0) close(udp); if (lis >= 0) close(lis); udp = lis = -1; on = 0; }
+void cast_stop(void) { guest_stop(); for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0) drop(&C[i]); if (udp >= 0) close(udp); if (lis >= 0) close(lis); udp = lis = -1; on = 0; }

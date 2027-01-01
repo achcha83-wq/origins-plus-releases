@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "core/surf.h"
 #include "phone/phone.h"
+#include "phone/live_swipe.h"
 #include "ui/img.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -62,7 +63,11 @@ void ph_scrub(float x, float y, float w, float h, int n, const float *cx, const 
 static int inside(float px, float py, float x, float y, float w, float h);
 static int scrub_cell(const ScrubR *r, float x) { int best = 0; float bd = 1e9f; for (int i = 0; i < r->n; i++) { float m = r->cx[i] + r->cw[i] / 2, d = x > m ? x - m : m - x; if (d < bd) { bd = d; best = i; } } return best; }
 static int inside(float px, float py, float x, float y, float w, float h) { return px >= x && py >= y && px < x + w && py < y + h; }
-static struct { int edge, tabs; int down, drag, pressed; float x0, y0, x, y, lx, ly; double t0, lt; float vel; Scroll *s; int axis; float hp[8]; double ht[8]; int hn; ScrubR sc; int scOn, scCell; Scroll *caught; float moved; } F; /* moved: the farthest the finger went from where it came down */ /* caught: a moving list stopped by this finger (the gesture not decided yet) */
+static struct { int edge, tabs; int down, drag, pressed; float x0, y0, x, y, lx, ly; double t0, lt; float vel; Scroll *s; int axis; float hp[8]; double ht[8]; int hn; ScrubR sc; int scOn, scCell; Scroll *caught; float moved;
+  HitFn channelStep, padMove;
+  SDL_FingerID padFinger;
+  double channelStart;
+} F; /* moved: the farthest the finger went from where it came down */ /* caught: a moving list stopped by this finger (the gesture not decided yet) */
 void phone_tap_point(float *x, float *y);
 static Timer1 flyT; static char flyPic[512]; static float flyX, flyY; static int flySlot; static double flyPulse = -9;
 /* the bubble waits for its round copy of the poster (made from the poster already there: a moment), at most 0.4 s, so
@@ -103,6 +108,31 @@ static int pressStale; static float barTop = 1e9f; /* (last frame's) */
 int ph_over_bar(float y) { return y >= barTop - 110; } /* (the bar and its row of choices: a hold there is theirs (the profile's face), never a row's under them) */
 /* a press under the bar: only the bar's own things (wholly inside its band) take it */
 static int barDrawing, sheetDrawing, sheetShown; /* (a sheet open: only what it draws reacts to a finger) */ /* (the bar, its row of choices and the mini player being drawn: theirs the presses that start on them) */
+/* Only the visible Cast surface owns a channel swipe. A sheet takes
+   precedence over the bar beneath it, even when it is being dismissed. */
+typedef struct { float x, y, w, h; const PhSheet *owner; HitFn change; } ChannelArea;
+static ChannelArea channelArea[2], padArea[2];
+
+void ph_pad_area(float x, float y, float w, float h, HitFn move) {
+  if (phGhost || phOut || !sheetDrawing || !sheet) return;
+  scr_rect(&x, &y, &w, &h);
+  padArea[cur] = (ChannelArea){x, y, w, h, sheet, move};
+}
+static HitFn pad_at(float x, float y) {
+  const ChannelArea *area = &padArea[cur ^ 1];
+  if (!sheet || area->owner != sheet) return NULL;
+  return inside(x, y, area->x, area->y, area->w, area->h) ? area->change : NULL;
+}
+void ph_channel_area(float x, float y, float w, float h, HitFn change) {
+  if (phGhost || phOut || (sheetDrawing ? !sheet : !!app_overlay)) return;
+  scr_rect(&x, &y, &w, &h);
+  channelArea[cur] = (ChannelArea){x, y, w, h, sheet, change};
+}
+static HitFn channel_at(float x, float y) {
+  const ChannelArea *area = &channelArea[cur ^ 1];
+  if (area->owner != sheet || (!sheet && app_overlay)) return NULL;
+  return inside(x, y, area->x, area->y, area->w, area->h) ? area->change : NULL;
+}
 static int under_bar(float x, float y, float h) { (void)x; (void)y; (void)h; if (sheetShown && !sheetDrawing) return 1; return F.y0 >= barTop && !barDrawing && !sheet && !app_overlay; } /* (a sheet open: the page and the bar under it never light up under the finger) */ /* (started on the bar: nothing of the page under it is pressed or held, even a card wholly inside its band) */
 int ph_pressed(float x, float y, float w, float h) { scr_rect(&x, &y, &w, &h); return F.down && !F.drag && !pressStale && !under_bar(x, y, h) && app_now() - F.t0 > 0.03 && inside(F.x0, F.y0, x, y, w, h); }
 int ph_dragging(void) { return F.down && F.drag; }
@@ -136,6 +166,9 @@ int ph_finger(float *x, float *y, float *x0, float *y0, int *held) { *x = F.x; *
 int ph_rtl_mirror(void) { return i18n_rtl() && !player_open(); }
 int ph_settings_direct(void); /* (Settings opened at a page from elsewhere: the swipe back goes there) */
 static Screen sheetHost; /* (below) */
+/* The same owner must handle the raw gesture, its synthesized click and Back.
+   Keep the player covered through the sheet's closing animation. */
+int ph_player_owns_input(void) { return player_open() && app_overlay != &sheetHost; }
 void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern void app_touch(void); app_touch(); } /* (a finger is activity: what waits for a still screen waits for it too) */
   float x = e->tfinger.x * SB_W, y = e->tfinger.y * SB_H; double now = e->tfinger.timestamp / 1000.0; /* the event's own time (the frame's clock is the same for every event in it) */
   if (surf_active()) {
@@ -145,15 +178,46 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
   }
   if (ph_rtl_mirror()) x = SB_W - x; /* (right to left: the pages are drawn mirrored, the finger is read the same way) */
   if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; dragFadeOn = 0; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
-    if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
+    if (ph_player_owns_input()) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
+    F.padMove = pad_at(x, y);
+    if (F.padMove) {
+      F.padFinger = e->tfinger.fingerId;
+      F.drag = 10;
+      return;
+    }
+    F.channelStep = channel_at(x, y);
+    if (F.channelStep) {
+      F.channelStart = now;
+      return; /* never catch a scrolling list, tab or scrubber behind the remote */
+    }
     { extern int app_can_back(void); F.edge = !sheet && !app_overlay && !backGoing && app_can_back() && SCR != SCR_HOME && SCR != SCR_DISC && SCR != SCR_LIB && SCR != SCR_LOGIN && SCR != SCR_SET; (void)ph_settings_direct; F.tabs = !sheet && !app_overlay && !tabGoing && strip_at(SCR) >= 0 && y < SB_H - INS_B - BAR_H - 100; /* (not on the bar or its choices) */ } /* from the left edge of an inner page: maybe a swipe back */
     { int p = cur ^ 1; for (int i = nScrub[p] - 1; i >= 0; i--) if (inside(x, y, scrubs[p][i].x, scrubs[p][i].y, scrubs[p][i].w, scrubs[p][i].h)) { F.sc = scrubs[p][i]; F.scOn = 1; F.scCell = -1; break; } } /* held on a row of choices: sliding picks */
     /* a moving list stops under the finger */
     int p = cur ^ 1; for (int i = nDrag[p] - 1; i >= (sheet ? dragFloor[p] : 0); i--) if (inside(x, y, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h) && fabsf(drags[p][i].s->vel) > 30) { drags[p][i].s->vel = 0; drags[p][i].s->drag = 1; F.caught = drags[p][i].s; break; } /* (held still; which way the finger goes decides: a scroll, a page swipe, a swipe back) */
     return; }
-  if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); return; }
+  if (ph_player_owns_input()) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); return; }
   if (!F.down) return;
+  if (F.drag == 10) {
+    if (e->tfinger.fingerId != F.padFinger) return;
+    if (F.padMove != pad_at(F.x0, F.y0)) F.padMove = NULL;
+    F.moved = fmaxf(F.moved, hypotf(x - F.x0, y - F.y0));
+    if (F.padMove && F.moved >= 8) {
+      int dx = (int)roundf((x - F.x) * 2), dy = (int)roundf((y - F.y) * 2);
+      if (dx || dy) F.padMove(ph_rtl_mirror() ? -dx : dx, dy);
+      F.x = x; F.y = y;
+    }
+    if (e->type == SDL_FINGERUP) {
+      if (F.padMove && F.moved < 8 && now - F.t0 < 0.45) F.padMove(0, 0);
+      F.down = 0;
+    }
+    return;
+  }
   if (e->type == SDL_FINGERMOTION) { F.x = x; F.y = y; { float dm = hypotf(x - F.x0, y - F.y0); if (dm > F.moved) F.moved = dm; }
+    if (F.channelStep && !F.drag && !F.pressed && F.moved > 12) {
+      if (fabsf(x - F.x0) > fabsf(y - F.y0)) F.drag = 9;
+      else F.channelStep = NULL; /* vertical pull still dismisses the sheet */
+    }
+    if (F.drag == 9) { F.lt = now; return; }
     if (F.tabs && !F.drag && hypotf(x - F.x0, y - F.y0) > 12) { int side = 0, p = cur ^ 1; for (int i = 0; i < nDrag[p]; i++) if (drags[p][i].axis == 0 && inside(F.x0, F.y0, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h)) side = 1;
       int i = strip_at(SCR), j = x < F.x0 ? i + 1 : i - 1; if (!side && fabsf(x - F.x0) > fabsf(y - F.y0) * 1.3f && j >= 0 && j < 4) { F.drag = 8; tabVel = 0; if (F.caught) { F.caught->drag = 0; F.caught = NULL; } } else F.tabs = 0; } /* sideways where no row scrolls sideways: the next page */
     if (F.drag == 8) { int i = strip_at(SCR); float dx = x - F.x0; if ((dx < 0 && i == 3) || (dx > 0 && i == 0)) dx *= 0.25f; tabDx = dx; double dt = now - F.lt; if (dt > 0.001) tabVel = tabVel * 0.4f + (float)((x - F.lx) / dt) * 0.6f; F.lx = x; F.ly = y; F.lt = now; return; }
@@ -170,6 +234,14 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
     else if (F.pressed) app_pointer_move(x, y);
     F.lx = x; F.ly = y; F.lt = now; return; }
   if (e->type == SDL_FINGERUP) { F.down = 0;
+    if (F.drag == 9) {
+      float dx = x - F.x0;
+      if (fabsf(dx) > fabsf(y - F.y0) && F.moved > 24 && F.channelStep && F.channelStep == channel_at(F.x0, F.y0)) {
+        int step = live_swipe_step(ph_rtl_mirror() ? -dx : dx, SB_W, now - F.channelStart, now - F.lt);
+        if (step) F.channelStep(step, 0);
+      }
+      return;
+    }
     if (F.drag == 8) { int i = strip_at(SCR), j = tabDx < 0 ? i + 1 : i - 1; tween_set(&tabT, tabDx);
       if (j >= 0 && j < 4 && (fabsf(tabDx) > SB_W * 0.3f || (fabsf(tabVel) > 900 && (tabVel < 0) == (tabDx < 0)))) { tabTo = STRIP[j]; tabGoing = 1; tween_to(&tabT, tabDx < 0 ? -SB_W : SB_W, 0.24f, EASE_OUT); }
       else { tabTo = -1; tabGoing = 1; tween_to(&tabT, 0, 0.28f, EASE_WEB); } return; } /* far enough or flung: the next page; else back in place */
@@ -666,6 +738,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
     if (from && frameNo % 6 == 0) { int h = pplat_held(); if (h == 0) { seenSide = 1; upAt = 0; } else if (h == 1 && seenSide) { if (!upAt) upAt = app_now(); else if (app_now() - upAt > 0.35) { upAt = 0; player_to_preview(1); } } else upAt = 0; } } /* a channel from the page's preview, the phone turned upright again: back into the preview */
   { int pplat_fullscreen_on(void); void pplat_fullscreen(int on); extern int player_open(void); static double offAt; if (pplat_fullscreen_on() && !player_open()) { if (!offAt) offAt = app_now(); else if (app_now() - offAt > 0.4) { fprintf(stderr, "[phone] sideways with no player: upright again\n"); pplat_fullscreen(0); offAt = 0; } } else offAt = 0; } /* (sideways belongs to the player alone: whatever asked for it, no player, the phone turns freely again) */
   { static int told; if (sb_session_lost() && !told && app_splash_done && !player_open() && SCR != SCR_LOGIN) { told = 1; toast(T("Signed out on this phone: sign in again"), 3200, NULL); app_go(SCR_LOGIN, NULL, 0); } if (!sb_session_lost()) told = 0; } /* (the account dropped this sign-in: Continue Watching and the Library stop syncing until it is back) */ { int pplat_take_open_downloads(void); static int want; if (frameNo % 4 == 0 && pplat_take_open_downloads()) want = 1; if (want && app_splash_done && !player_open()) { want = 0; ph_sheet_close(); if (SCR != SCR_DISC) app_go(SCR_DISC, NULL, 1); } } /* (its notification tapped: straight to Downloads, as soon as the app is up) */ { void ph_leave_tick(void); ph_leave_tick(); } if (frameNo == 3) { void pplat_first_frame(void); pplat_first_frame(); } /* (two frames of its own drawn: Android's cover over them can go) */ ph_dl_tick(); back_tick(); tab_tick(); hold_tick(); { extern float app_hold_progress(void); float hp = app_hold_progress(); if (hp > 0) ph_hold_feel(hp); } /* a card held: its ticks */ cur ^= 1; nDrag[cur] = 0; dragFloor[cur] = 0; nScrub[cur] = 0;
+  channelArea[cur].change = padArea[cur].change = NULL;
   if (F.down && !F.drag && !F.pressed && !F.caught && app_now() - F.t0 >= HOLD_AFTER) { F.pressed = 1; if (sheet || app_overlay || F.y0 < barTop) app_pointer_button(1, F.x, F.y); } /* (on the bar, its row of choices or the mini player: the page under them never held) */ /* a finger that rests: OK held */
   if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b; pplat_insets(&t, &b); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();

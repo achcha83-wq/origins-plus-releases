@@ -3,4 +3,5 @@
 #define SB_QR_H
 /* a white rounded card of `size` with the code inside; 0 when the text cannot be encoded */
 int qr_draw(const char *text, float x, float y, float size, float radius, float pad);
+void qr_forget_guest(void);
 #endif

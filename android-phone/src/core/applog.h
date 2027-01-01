@@ -2,6 +2,17 @@
 #ifndef SB_APPLOG_H
 #define SB_APPLOG_H
 #include <stddef.h>
+#include "core/crashrep.h"
+
+void op_live_begin(unsigned source, int format);
+void op_live_forget(void);
+unsigned op_live_request(unsigned source, int retry);
+int op_live_current(unsigned generation);
+int op_live_retry(unsigned generation);
+void op_live_response(unsigned generation, int status);
+void op_live_event(unsigned generation, LiveEvent event, int status);
+void op_live_player(VidState state, int64_t position);
+int op_live_summary(char *out, size_t cap);
 
 /* the platform calls this once, as early as it knows the data folder */
 void  applog_start(const char *dataDir);

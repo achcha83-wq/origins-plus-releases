@@ -372,8 +372,9 @@ static void art_up(const Item *it) { if (remote()) return; /* (casting: it plays
 void live_start(const Item *it, const Item *from, int nfrom, int zap) {
   if (!it || !it->id[0]) return;
   if (!strcmp(it->id, LIVE_ALL_ID)) return; /* (the caller opens the page) */
-  if (!strncmp(it->id, "xc:", 3)) {
-    if (remote()) { toast("Disconnect casting to watch IPTV on this device", 2500, NULL); return; }
+  /* When paired, the receiver uses its own account. Never build a phone
+     proxy URL or reserve a second provider stream for a remote channel. */
+  if (!strncmp(it->id, "xc:", 3) && !remote()) {
     if (!xc_stream(it->id, &PK.s)) { toast("Open the IPTV guide to reconnect", 2000, NULL); return; }
     live_cancel();
     snprintf(PK.id, sizeof PK.id, "%s", it->id);

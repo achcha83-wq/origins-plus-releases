@@ -2,6 +2,7 @@
 #include "core/hproxy.h"
 #include "core/xcstatus.h"
 #include "core/net.h"
+#include "core/stream_retry.h"
 #include "core/sbdts.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -38,6 +39,9 @@ static int send_all(int fd, const void *p, size_t n) { const char *c = p; while 
 /* one answer's head, kept until its end so it is sent once, for the last hop (redirects are followed here) */
 typedef struct { int fd, head, sent, status, failed; char hdr[2048]; size_t hl; const Ent *e;
   int pl, sniff; char base[4096]; unsigned char *buf; size_t bl, bc; char pend[3072]; int pendN;
+  unsigned generation;
+  int continuous, transport;
+  Uint32 adoptionCheck;
   int viaFin, retry; long long at; void *tapSt; unsigned tapId; } Conn; /* at: the file offset of the next byte to the TV; tapSt: its tap's state (NULL none) */
 /* pl: an HLS playlist, kept whole to be rewritten; base: its address after redirects; sniff: its first bytes awaited
    (a playlist by its content though not by its address or type), its head (pend) held until they tell */
@@ -80,14 +84,38 @@ static void live_response(const Conn *c, int reason) {
     if (ents[i].id == c->e->id && ents[i].attempt == c->e->attempt) ents[i].reason = reason;
   pthread_mutex_unlock(&mu);
 }
+
+static void live_error_body(const Conn *c, const unsigned char *p, size_t n) {
+  char msg[512];
+  size_t k = n < sizeof msg ? n : sizeof msg - 1;
+  memcpy(msg,p,k); msg[k] = 0;
+  int reason = xc_reason(msg);
+  if (reason) live_response(c,reason);
+}
+
+/* A replacement player request for this channel supersedes the old socket.
+   An adopted preview can instead become the active player without a new GET. */
+static int live_owner(const Conn *c) {
+  int active = 0;
+  pthread_mutex_lock(&mu);
+  for (int i=0; i<NENT; ++i)
+    if (ents[i].id == c->e->id && ents[i].attempt == c->e->attempt)
+      active = ents[i].live;
+  pthread_mutex_unlock(&mu);
+  return active;
+}
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud; if (c->sent) return;
-  int code; if (sscanf(line, "HTTP/%*s %d", &code) == 1) { if (c->e && c->e->live && code >= 200 && (code < 300 || code >= 400)) {
-      op_status(3, code);
+  int code;
+  if (sscanf(line, "HTTP/%*s %d", &code) == 1) {
+    if (c->e && c->e->live && code >= 200 && (code < 300 || code >= 400)) {
+      if (c->generation) op_live_response(c->generation,code);
+      else op_status(3, code);
       int reason = code >= 400 ? xc_reason(line) : XC_UNKNOWN;
       live_response(c, reason ? reason : xc_http(code));
     }
-    c->status = code; c->hl = 0; return; } /* a new hop */
+    c->status = code; c->hl = 0; return;
+  }
   if (!strncasecmp(line, "location:", 9)) { char loc[4096], nb[4096]; const char *v = line + 9; while (*v == ' ') v++; snprintf(loc, sizeof loc, "%.*s", (int)strcspn(v, "\r\n"), v); url_resolve(c->base, loc, nb, sizeof nb); snprintf(c->base, sizeof c->base, "%s", nb); } /* where the playlist really is: its own lines are beside it */
   if (!strncasecmp(line, "content-range:", 14)) { long long a; if (sscanf(line + 14, " bytes %lld-", &a) == 1 && a >= 0) c->at = a; } /* (the TV's tap: where these bytes sit in the file) */
   if (line[0] == '\r' || line[0] == '\n') { if (c->status < 200 || (c->status >= 300 && c->status < 400)) return; /* the end of a redirect's head */
@@ -109,16 +137,103 @@ static int live_client_open(int fd) {
   ssize_t n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
   return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
 }
-static int on_body(const unsigned char *p, size_t n, void *ud) { Conn *c = ud; if (c->failed) return 0; if (!p) return !c->e->live || live_client_open(c->fd);
-  if (c->e->live && c->status >= 400 && n) {
-    char msg[512];
-    size_t k = n < sizeof msg ? n : sizeof msg - 1;
-    memcpy(msg, p, k); msg[k] = 0;
-    int reason = xc_reason(msg);
-    if (reason) live_response(c, reason);
-  } if (!c->sent) return 1;
+/* For an established unbounded transport stream, hold the player's local
+   connection open across a provider EOF. Re-resolve the original URL after
+   curl has released the previous connection. Only verified MPEG-TS payload
+   can cross this boundary, never a second HTTP header, playlist or error page. */
+typedef struct {
+  const Conn *owner;
+  unsigned generation;
+  int fd, status, ready;
+  size_t used;
+  unsigned char prefix[377];
+} LiveJoin;
+
+static void join_header(const char *line, void *ud) {
+  LiveJoin *j = ud;
+  int code;
+  if (sscanf(line,"HTTP/%*s %d",&code) != 1) return;
+  j->status = code;
+  if (code >= 400) {
+    int reason = xc_reason(line);
+    live_response(j->owner, reason ? reason : xc_http(code));
+  }
+  if (code >= 400) op_live_response(j->generation,code);
+}
+
+static int join_data(const unsigned char *p, size_t n, void *ud) {
+  LiveJoin *j = ud;
+  if ((!p || !j->ready) && !live_owner(j->owner)) return 0;
+  if (p && j->status >= 400 && n) live_error_body(j->owner,p,n);
+  if (!p) return live_client_open(j->fd) && op_live_current(j->generation);
+  if (j->status != 200) return j->status >= 300 && j->status < 400;
+  if (!j->ready) {
+    size_t count = sizeof j->prefix - j->used;
+    if (count > n) count = n;
+    memcpy(j->prefix+j->used,p,count);
+    j->used += count;
+    if (j->used < sizeof j->prefix) return 1;
+    if (!retry_ts_prefix(j->prefix,j->used) || !op_live_current(j->generation) ||
+        !send_all(j->fd,j->prefix,j->used)) return 0;
+    j->ready = 1;
+    op_live_response(j->generation,200);
+    p += count;
+    n -= count;
+  }
+  return send_all(j->fd,p,n);
+}
+
+static void rejoin_ts(const Conn *c, Uint32 since) {
+  unsigned burst = 0;
+  int received = 1;
+  while (live_client_open(c->fd) && op_live_current(c->generation)) {
+    unsigned delay = retry_live_delay(&burst,SDL_GetTicks()-since,received);
+    if (!delay) return;
+    SDL_Delay(delay);
+    if (!live_owner(c)) return;
+    if (!live_client_open(c->fd) || !op_live_retry(c->generation)) return;
+    LiveJoin j = {.generation=c->generation, .fd=c->fd};
+    j.owner = c;
+    LiveEvent event;
+    since = SDL_GetTicks();
+    int status = net_pipe_live(c->e->url,c->e->req,0,join_header,join_data,&j,&event);
+    if (status == -1 || j.status >= 400 || !live_client_open(c->fd)) return;
+    if (event == LD_NONE) event = j.ready ? LD_EOF : LD_TRANSFER;
+    op_live_event(c->generation,event,j.status);
+    if (event != LD_EOF && event != LD_TRANSFER && event != LD_TIMEOUT &&
+        event != LD_CONNECT && event != LD_DNS) return;
+    received = j.ready;
+  }
+}
+
+static int on_body(const unsigned char *p, size_t n, void *ud) {
+  Conn *c = ud;
+  if (c->failed) return 0;
+  if (!p) {
+    if (!c->e->live) return 1;
+    if (!live_client_open(c->fd) || (c->continuous && !live_owner(c))) return 0;
+    /* Back can keep the decoder alive as a preview. Drop only the old
+       session here. A subsequent promotion can claim this same socket. */
+    if (c->generation && !op_live_current(c->generation)) c->generation = 0;
+    return 1;
+  }
+  if (c->e->live && c->status >= 400 && n) live_error_body(c,p,n);
+  if (!c->sent) return 1;
+  /* A guide preview may be promoted without a second GET. Attach the
+     session on real transport data, even if the first header predated it. */
+  if (c->transport && !c->generation && SDL_GetTicks() - c->adoptionCheck >= 500) {
+    c->adoptionCheck = SDL_GetTicks();
+    if (!live_owner(c)) return 0;
+    c->generation = op_live_request(c->e->id,0);
+    if (c->generation) op_live_response(c->generation,200);
+  }
   if (c->sniff) { if (!buf_add(c, p, n)) { c->failed = 1; return 0; } int m = m3u_start(c->buf, c->bl); if (m < 0) return 1;
-    if (m) { c->sniff = 0; c->pl = 1; return 1; } return sniff_pass(c); } /* a playlist by its first line: kept whole as one */
+    if (m) { c->sniff = 0; c->pl = 1; return 1; }
+    if (c->continuous && c->status == 200 && !strcasestr(c->hdr,"content-length:")) {
+      if (c->bl < 377 && c->bl && c->buf[0] == 0x47) return 1;
+      c->transport = retry_ts_prefix(c->buf,c->bl);
+    }
+    return sniff_pass(c); } /* a playlist by its first line: kept whole as one */
   if (c->pl) { if (c->bl + n > 8u << 20) { c->failed = 1; return 0; } /* (a playlist is a few KB; 8 MB is not one) */
     if (!buf_add(c, p, n)) { c->failed = 1; return 0; } return 1; }
   if (!send_all(c->fd, p, n)) { c->failed = 1; return 0; } tap_feed(c, p, n); return 1; }
@@ -360,7 +475,7 @@ static void *serve(void *a) {
       if (ents[i].id!=id) continue;
       if (ents[i].live && !strcmp(method,"GET")) {
         ++ents[i].attempt;
-        ents[i].reason = XC_UNKNOWN;
+        ents[i].reason = 0;
       }
       e=ents[i];
       found=1;
@@ -379,9 +494,25 @@ static void *serve(void *a) {
         const char *go = c.viaFin ? e.fin : target; snprintf(c.base, sizeof c.base, "%s", go); c.pl = looks_playlist(target);
         if (e.tap && !c.head && !c.pl) c.tapId = id;
         if (e.live) {
-          if (!c.head && !strcmp(go, e.url)) op_status(5, 1);
-          st = net_pipe_sync_ct(go, hdrs, c.head, on_hdr, on_body, &c, 5, 4500);
+          /* A segment finishing is normal. Only a continuous top-level TS
+             response ending can indicate an upstream cutoff. */
+          c.continuous = !c.head && !strcmp(go,e.url) && !c.pl &&
+                         (!rg || !strncasecmp(rg,"bytes=0-\r",9));
+          c.generation = c.head ? 0 : op_live_request(id, c.continuous || pass);
+          if (!c.generation && !c.head && !strcmp(go,e.url)) op_status(5,1);
+          Uint32 since = SDL_GetTicks();
+          LiveEvent event;
+          st = net_pipe_live(go,hdrs,c.head,on_hdr,on_body,&c,&event);
           if (!c.status && !st) { op_status(3, 0); live_response(&c, XC_OFFLINE); }
+          if (c.transport && !c.generation && live_owner(&c))
+            c.generation = op_live_request(id,0); /* player adopted this preview */
+          if (c.generation && !live_owner(&c)) c.generation = 0;
+          if (c.generation && !c.failed && st != -1 && live_client_open(fd)) {
+            if (c.continuous && !c.pl && st == 200 && event == LD_NONE) event = LD_EOF;
+            if (event != LD_NONE && event != LD_HTTP) op_live_event(c.generation,event,c.status);
+            if (c.transport && live_splice_allowed() && (event == LD_EOF || event == LD_TRANSFER || event == LD_TIMEOUT))
+              rejoin_ts(&c,since);
+          }
           /* A provider redirect can stall or end empty. Retry the original
              channel once, only before sending anything to the decoder. */
           if (!pass && !c.head && !c.failed && !strcmp(go, e.url) && live_client_open(fd)
@@ -394,7 +525,7 @@ static void *serve(void *a) {
         if (!c.retry) break;
         free(c.buf); fprintf(stderr, "[hproxy] the address it led to answered %d: from the start again\n", c.status); pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id) ents[i].fin[0] = 0; pthread_mutex_unlock(&mu); }
       if (e.tap && !c.failed && c.sent && c.status >= 200 && c.status < 300 && strcmp(c.base, target) && strncmp(c.base, "http://127.0.0.1", 16)) { pthread_mutex_lock(&mu); for (int i = 0; i < NENT; i++) if (ents[i].id == id) snprintf(ents[i].fin, sizeof ents[i].fin, "%s", c.base); pthread_mutex_unlock(&mu); } /* (a debrid link's redirect: each seek asked it again, a second or two each) */
-      if (getenv("SB_HPROXY_LOG")) { const char *q = strpbrk(target, "?"); const char *b2 = target; for (const char *p2 = target; *p2 && (!q || p2 < q); p2++) if (*p2 == '/') b2 = p2 + 1; int bl = (int)(q ? q - b2 : (long)strlen(b2)); fprintf(stderr, "[hproxy] %s %.*s -> %d (%s, %u ms)\n", c.head ? "HEAD" : "GET", bl > 60 ? 60 : bl, b2, c.status, c.pl ? "playlist" : "data", SDL_GetTicks() - tq); } /* (development: what the TV fetched through here) */
+      if (!e.live && getenv("SB_HPROXY_LOG")) { const char *q = strpbrk(target, "?"); const char *b2 = target; for (const char *p2 = target; *p2 && (!q || p2 < q); p2++) if (*p2 == '/') b2 = p2 + 1; int bl = (int)(q ? q - b2 : (long)strlen(b2)); fprintf(stderr, "[hproxy] %s %.*s -> %d (%s, %u ms)\n", c.head ? "HEAD" : "GET", bl > 60 ? 60 : bl, b2, c.status, c.pl ? "playlist" : "data", SDL_GetTicks() - tq); } /* (development: what the TV fetched through here) */
       if (c.sniff) { if (!c.failed) sniff_pass(&c); else { const char *b = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; send_all(fd, b, strlen(b)); } } /* (it ended before its first line said anything) */
       if (c.pl && c.sent && !c.failed && c.bl > 3 && c.buf[0] == 0xEF && c.buf[1] == 0xBB && c.buf[2] == 0xBF) { memmove(c.buf, c.buf + 3, c.bl - 2); c.bl -= 3; } /* (its byte order mark: off) */
       if (c.pl && c.sent && !c.failed && c.bl && !strncmp((const char *)c.buf, "#EXTM3U", 7)) send_playlist(&c, id);
@@ -457,7 +588,22 @@ static int live_info(const char *localUrl, int reason) {
 int hproxy_is_live_url(const char *url) { return live_info(url, 0); }
 int hproxy_live_reason(const char *url) { return live_info(url, 1); }
 
+/* Only start a session for an actual local IPTV playback, never when
+   building a channel row or fetching guide data. */
+void hproxy_live_playback(const char *localUrl) {
+  int p = 0, format = 0;
+  unsigned id = 0;
+  if (localUrl && sscanf(localUrl,"http://127.0.0.1:%d/s/%u",&p,&id) == 2 && id) {
+    pthread_mutex_lock(&mu);
+    for (int i = 0; p == port && i < NENT; ++i)
+      if (ents[i].live && ents[i].id == id) { format = looks_playlist(ents[i].url) ? 1 : 2; break; }
+    pthread_mutex_unlock(&mu);
+  }
+  op_live_begin(format ? id : 0,format);
+}
+
 void hproxy_forget_live(void) {
+  op_live_forget();
   pthread_mutex_lock(&mu);
   for (int i = 0; i < NENT; ++i) {
     Ent *e = &ents[i];

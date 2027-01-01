@@ -1,6 +1,6 @@
 {
   "id": "tv.stremioorigin.iptv",
-  "version": "1.2.30",
+  "version": "1.2.31",
   "vendor": "Origins+",
   "type": "native",
   "main": "stremioorigin",

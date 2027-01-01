@@ -33,7 +33,12 @@
 static struct { char id[SB_ID], src[SB_URL_MAX]; Stream st; Item it; int asked, own, quiet, shown, failed, reloads, out, handed, tries; double extra; double t0, steadyAt; Tween a; } K; /* handed: given to the player (its own window grows from the box) */ /* out: the picture fading to black before the next channel */
 static Item want; static int wanted; static float boxR = 22; /* boxR: the box's corner radius as last drawn */ static float wx, wy, ww, wh, bx, by, bw, bh; /* the box asked for, the one the picture is placed in */
 
-void lpk_want(const Item *it, float x, float y, float w, float h) { if (it) { want = *it; wanted = 1; wx = x; wy = y; ww = w; wh = h; } }
+void lpk_want(const Item *it, float x, float y, float w, float h) {
+#ifdef __ANDROID__
+  extern int cast_relay_active(void);
+  if (cast_relay_active()) return; /* Don't open a second provider stream behind a cast. */
+#endif
+  if (it) { want = *it; wanted = 1; wx = x; wy = y; ww = w; wh = h; } }
 int lpk_busy(void) { return K.id[0] != 0; }
 int lpk_shown_now(void) { return K.id[0] && K.shown && !K.out && !K.failed && K.a.v > 0.99f; } /* (development: SB_SCRIPT "hunt") */
 int lpk_shown(const char *id) { return id && K.own && K.shown && !K.out && K.a.v > 0.5f && !strcmp(K.id, id); } /* (its picture up in the box now) */

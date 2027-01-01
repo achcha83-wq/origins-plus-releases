@@ -54,7 +54,9 @@ public final class VideoPlane {
     private static volatile String audioLines = "", textLines = "";
     private static volatile int audioCur = -1;
     private static float[] place = { 0, 0, 1, 1, 0, 0, 1, 1 };
-    private static boolean wantPlay = true, live;
+    private static boolean wantPlay = true;
+    private static volatile boolean live;
+    private static volatile long liveFrameAt;
     private static int volTarget = 100;
     private static volatile int dtsMode, builtDts = -1;   /* 0 auto, 1 convert, 2 off */
     public static void setDts(int m) { dtsMode = m; run(() -> { if (player != null && builtDts != dtsMode) { release(); } }); }
@@ -141,6 +143,12 @@ public final class VideoPlane {
             @Override public void onVideoDecoderInitialized(EventTime t, String name, long initializedMs, long initMs) { MainActivity.log("[video] decoder " + name + " (ready in " + initMs + " ms)"); }
             @Override public void onDroppedVideoFrames(EventTime t, int dropped, long elapsedMs) { droppedFilm += dropped; MainActivity.log("[video] " + dropped + " frames dropped in " + elapsedMs + " ms (" + droppedFilm + " this film)"); }
         });
+        // The audio clock can keep advancing after a TS timestamp reset even
+        // when Media3 has stopped releasing video. Observe frames without
+        // copying pixels or introducing a second retry timer.
+        player.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> {
+            if (live) liveFrameAt = android.os.SystemClock.elapsedRealtime();
+        });
         player.setVideoSurfaceView(view);
         /* a film takes the sound (another app's sound pauses it, a call or the assistant ducks it); headphones or a
            receiver going away pauses it */
@@ -177,6 +185,12 @@ public final class VideoPlane {
         if (state == 6) return;
         int s = p.getPlaybackState();
         long st = s == Player.STATE_IDLE ? (hasMedia == 1 ? 1 : 0) : s == Player.STATE_BUFFERING ? (firstFrame == 1 ? 4 : 1) : s == Player.STATE_ENDED ? 5 : p.getPlayWhenReady() ? 2 : 3;
+        if (live && st == 2) {
+            long frame = liveFrameAt;
+            if (!p.isPlaying()) st = 3; // audio focus or system suppression
+            else if (firstFrame == 1 && frame != 0 && android.os.SystemClock.elapsedRealtime() - frame > 2000)
+                st = 4; // feed the shared no-progress watchdog
+        }
         if (st == 5) MainActivity.keepScreen(false);
         state = st;
     }
@@ -258,7 +272,7 @@ public final class VideoPlane {
         lastUrl = url; freed = false; loadAt = android.os.SystemClock.elapsedRealtime(); bufFrom = 0;
         MainActivity.log("[video] ev load (" + (isLive ? "live" : film ? "film" : "trailer") + (startMs > 0 ? ", from " + startMs / 1000 + " s" : "") + ")"); /* (never the address: it can carry a token) */
         droppedFilm = 0; state = 1; firstFrame = 0; hasMedia = 1; error = ""; hdr = ""; vw = vh = 0; pos = startMs; dur = 0; buf = 0; unsup = 0; seeking = 0; changed = 1;
-        audioLines = ""; textLines = ""; audioCur = -1; wantPlay = true; live = isLive;
+        audioLines = ""; textLines = ""; audioCur = -1; wantPlay = true; liveFrameAt = 0; live = isLive;
         MainActivity.keepScreen(true);
         run(() -> {
             ensure(); if (player == null) { state = 6; error = "no player"; return; }

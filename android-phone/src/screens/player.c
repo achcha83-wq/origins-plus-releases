@@ -50,6 +50,7 @@
 #include "core/rating.h"
 #include "core/hproxy.h"
 #include "core/crashrep.h"
+#include "core/applog.h"
 #include "core/mp4chap.h"
 #include "core/coll.h"
 #include "core/addons.h"
@@ -122,6 +123,11 @@ typedef struct { int k; /* 0 none 1 intro 2 recap 3 outro */ int big, nbtn, idx,
 static struct {
   int open, closing, live, failed, started; double openedAt;
   RetryClock retryClock;
+  struct {
+    LiveClock clock;
+    double retryAt;
+    int active, played, tries, reconnecting;
+  } xc;
   RetrySources retrySources;
   char type[16], id[SB_ID], vid[SB_VID], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX], alt[SB_URL_MAX], relay[SB_URL_MAX]; int altTried, p2pRetried, relayOff; char hdrNow[24], hdrTrail[120]; int hdrN; double hdrAt; /* (the HDR mode the TV reported through the film: its changes, for the reports) */ double lastPos; int quiet, adopt, fromPv, isTrailer, isHls, liveStream, hlsVod; /* liveStream: its HLS playlist has no end (a live broadcast); hlsVod: it has an end (a replay) */
   cJSON *meta; const cJSON *videos; int season, episode; char epTitle[256], year[8], genre[64];
@@ -257,13 +263,24 @@ static void on_live_pl(int st, const unsigned char *b, size_t n, void *ud) {
    in two minutes at most, then as any stream */
 #define LIVE_RELOADS 6
 static double liveRe[LIVE_RELOADS];
+/* A fresh tune needs fresh deadlines. Reusing the original load time
+   makes the first frame after a long-running channel end fail immediately. */
+static void restart_live(const char *url) {
+  P.live = 0;
+  P.liveT0 = P.steadyAt = P.errAt = 0;
+  P.quiet = 1;
+  video_load(url);
+  if (P.liveStream) video_set_live(1);
+  P.vidAt = liveLoadAt = now_();
+  liveExtra = video_decoder_busy_left();
+}
 static int live_reload(const char *why) {
   if (!P.live || P.isTrailer || P.failed || !live_title()) return 0;
   double now = now_(); int old = 0, recent = 0;
-  for (int i = 0; i < LIVE_RELOADS; i++) { if (now - liveRe[i] < 120) recent++; if (liveRe[i] < liveRe[old]) old = i; }
+  for (int i = 0; i < LIVE_RELOADS; i++) { if (liveRe[i] > 0 && now - liveRe[i] < 120) recent++; if (liveRe[i] < liveRe[old]) old = i; }
   if (recent >= LIVE_RELOADS) { fprintf(stderr, "[player] live: %s again, %d reloads in 2 min: giving up\n", why, recent); return 0; }
   liveRe[old] = now; fprintf(stderr, "[player] live: %s, back to its live edge (%d/%d)\n", why, recent + 1, LIVE_RELOADS);
-  video_load(P.altTried && P.alt[0] ? P.alt : P.url); if (P.liveStream) video_set_live(1); P.errAt = 0;
+  restart_live(P.altTried && P.alt[0] ? P.alt : P.url);
   return 1;
 }
 static void live_probe(void) { if (!P.isHls || P.isTrailer) return; liveDepth = 0; snprintf(liveBase, sizeof liveBase, "%s", P.url); net_get(P.url, on_live_pl, (void *)(uintptr_t)++liveTok); }
@@ -2286,8 +2303,65 @@ static void dts_defer_tick(void) {
   if (listed && dv7_convert("known before loading")) return;
   video_load(play_url());
 }
+/* The relay can mend a broken connection without restarting the decoder.
+   Reopen at the live edge only if it ended, stopped moving or never started.
+   Keep the retry budget in the player, not in a decoder recreated on every tune. */
+static int recover_xtream(VidState state, double now, int64_t position, int held) {
+  if (!P.xc.active || !P.started || P.failed || P.closing || P.ended) return 0;
+  if (held) {
+    P.xc.clock = (LiveClock){0};
+    return 1;
+  }
+  if (P.xc.retryAt) {
+    if (now >= P.xc.retryAt) {
+      P.xc.retryAt = 0;
+      ++P.xc.tries;
+      restart_live(P.url);
+    }
+    return 1;
+  }
+
+  int broken = state == VID_ERROR || state == VID_ENDED;
+  if (P.live) {
+    P.xc.played = 1;
+    int progress = live_progress(&P.xc.clock, now, position, state == VID_PLAYING, 0);
+    if (progress == LIVE_STUCK) broken = 1;
+    if (progress == LIVE_STABLE) P.xc.tries = 0;
+    if (P.xc.reconnecting && (progress == LIVE_MOVING || progress == LIVE_STABLE)) {
+      P.xc.reconnecting = 0;
+      status_apply("");
+    }
+  } else if (!video_live() && P.vidAt &&
+             now - P.vidAt >= LIVE_START_WAIT + liveExtra) {
+    broken = 1;
+  }
+  if (!broken) return 0;
+
+  int code = hproxy_live_reason(P.url);
+  double delay = live_retry_delay(P.xc.tries);
+  if (code == 401 || code == 403 || code == 429 || (!P.xc.played && P.xc.tries)) delay = 0;
+  video_unload();
+  P.live = 0;
+  P.liveT0 = P.steadyAt = P.errAt = P.vidAt = liveLoadAt = 0;
+  P.xc.clock = (LiveClock){0};
+  if (!delay) {
+    fail(code == 401 || code == 403 ? T("Provider denied access to this channel") :
+         code == 429 ? T("Provider is busy. Try again shortly") :
+         T("Could not play this channel. Try again shortly"));
+    return 1;
+  }
+  P.xc.reconnecting = 1;
+  P.xc.retryAt = now + delay;
+  P.quiet = 1;
+  status_apply(T("Reconnecting to Live TV…"));
+  return 1;
+}
+
 static void start_video(void) {
   int xtream = xc_matches(P.id);
+  memset(&P.xc, 0, sizeof P.xc);
+  P.xc.active = xtream;
+  hproxy_live_playback(xtream ? P.url : NULL);
   P.vidAt = now_(); P.started = 1; P.isTrailer = !strcmp(P.type, "other"); P.isHls = strstr(P.url, ".m3u8") != NULL;
   { extern void best_ctx(void); best_ctx(); p2p_storage_ctx(); } /* (the reports' "tv" and "storage" lines, written when they changed: every summary has them) */
   relay_drop(); if (!P.adopt && !P.isHls && !P.isTrailer && !P.isP2p && !strncmp(P.url, "http", 4) && strncmp(P.url, "http://127.0.0.1", 16) && relay_wanted() && hproxy_tap_url(P.url, NULL, NULL, P.relay, sizeof P.relay)) fprintf(stderr, "[player] through the app's relay (subtitles from the film's own bytes)\n"); else P.relay[0] = 0; P.liveStream = P.hlsVod = 0; liveTok++; for (int i = 0; i < LIVE_RELOADS; i++) liveRe[i] = -1e9;
@@ -2683,6 +2757,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
 static void finish_close(void) {
+  op_live_begin(0,0);
 #ifdef SB_PHONE
   pre_reset(); /* (the next episode made ahead: what's made kept, the rest let go) */
 #endif
@@ -3023,6 +3098,22 @@ void player_tick(float dt) {
   if (recover_stall()) return;
   if (P.resolving) { const char *st = p2p_status(); if (strcmp(st, status)) set_status(st); return; } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
+  if (P.liveStream && P.started && !P.failed) {
+    /* Observe the existing playback loop, including terminal events before
+       recovery. No extra timer, network probe or background service. */
+    static double observed;
+    double now = now_();
+    int held = paused() || video_settling() || awayHold || P.seekT >= 0;
+    int64_t position = (int64_t)(video_time()*1000);
+#ifdef SB_ANDROID
+    if (P.xc.active) position = video_decoder_time_ms();
+#endif
+    if (now - observed >= 0.25 || vs == VID_ERROR || vs == VID_ENDED) {
+      observed = now;
+      op_live_player(held ? VID_PAUSED : vs, position);
+    }
+    if (recover_xtream(vs, now, position, held)) return;
+  }
   /* Trakt: what plays, every frame (it decides when to tell; trailers and live broadcasts never) */
   if (!P.isTrailer && !live_bcast() && !wrong_file()) { int ep = episodic(); ScrobbleItem si = { P.type, P.id, P.name, P.year, ep ? P.season : -1, ep ? P.episode : -1 };
     scrobble_player(&si, vs == VID_PLAYING && video_live() ? 1 : paused() ? 2 : 0, video_time(), dur()); }
@@ -3060,9 +3151,9 @@ void player_tick(float dt) {
     liveLoadAt = 0; fprintf(stderr, "[player] the channel's stream did not start in %.0f s (%.0f s more for a held decoder)\n", LIVE_START_WAIT, liveExtra); if (liveExtra <= 0 && !video_load_completed()) live_host_failed(P.url); fail(T("This channel isn't answering right now")); vs = video_state(); }
   if (vs == VID_ERROR && !P.failed && P.started && P.relay[0] && !P.relayOff) { P.relayOff = 1; hproxy_tap_off(P.relay); fprintf(stderr, "[player] error through the relay: the file straight\n"); video_load(P.url); tv_text_again(); vs = video_state(); } /* (as before the relay) */
   if (vs == VID_ERROR && !P.failed && P.started) { if (P.alt[0] && !P.altTried) { P.altTried = 1; fprintf(stderr, "[player] error, the fallback URL\n"); video_load(P.alt); tv_text_again(); } else { if (!P.errAt) P.errAt = now_(); if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4) fail(fail_reason()); } } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
-  /* a channel that loaded and shows no picture 12 s on (it answers, then nothing: a dead origin behind a CDN, a key
-     refused, a playlist that never moves): its next stream, as an error would; the preview gives up the same way */
-  if (live_title() && !P.isTrailer && P.started && !P.live && !P.failed && P.vidAt && !video_live() && now_() - P.vidAt > 12) { P.vidAt = 0; fail(T("This channel isn't broadcasting right now")); }
+  /* Adopted previews have no load deadline. A regular load or reconnect
+     already has the decoder-aware timeout above. */
+  if (!liveLoadAt && live_title() && !P.isTrailer && P.started && !P.live && !P.failed && P.vidAt && !video_live() && now_() - P.vidAt > 12) { P.vidAt = 0; fail(T("This channel isn't broadcasting right now")); }
   if (P.nx.tok && !P.nx.done && now_() >= P.nx.until) nx_finish();
   if (P.metaRetryAt && now_() >= P.metaRetryAt) { P.metaRetryAt = 0; if (!P.next.has || !P.videos) ask_meta(); }
   if (P.extRetryAt && now_() >= P.extRetryAt) { P.extRetryAt = 0; load_ext_subs(P.extTry + 1); }
@@ -3121,7 +3212,12 @@ void player_tick(float dt) {
     if (vs == VID_ENDED && !P.ended && (!strcmp(P.type, "tv") || !strcmp(P.type, "channel")) && !P.isTrailer) { /* (a channel: its own ways; other live titles below) */ /* a channel never ends: a live list read to its end is fetched again (its next stream when that keeps happening); a recording posing as a channel gives way to the channel's next stream, else it runs again */
       static double lastEnd; static int ends; double nw = now_(); ends = nw - lastEnd < 60 ? ends + 1 : 1; lastEnd = nw;
       if (!P.liveStream && live_failover(P.id, P.st.url[0] ? P.st.url : P.url)) { fprintf(stderr, "[player] the channel's stream is a recording that ended: its next stream instead\n"); video_unload(); P.live = 0; P.quiet = 1; return; }
-      if (ends <= 3 || !P.liveStream) { fprintf(stderr, "[player] the channel's stream ended: fetched again (%d)\n", ends); video_unload(); P.live = 0; P.liveT0 = 0; P.quiet = 1; video_load(P.url); return; }
+      if (ends <= 3 || !P.liveStream) {
+        fprintf(stderr, "[player] the channel's stream ended: fetched again (%d)\n", ends);
+        video_unload();
+        restart_live(P.url);
+        return;
+      }
       ends = 0; fail("the channel's stream keeps ending"); return; }
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
     if (vs == VID_ENDED && surf_active()) { surf_next(1); return; }

@@ -437,7 +437,9 @@ static size_t pipe_data(char *p, size_t s, size_t n, void *ud) { PipeCtx *x = ud
 static int pipe_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { (void)a; (void)b; (void)c; (void)d; PipeCtx *x = ud; if (!x->sink(NULL, 0, x->ud)) { x->stopped = 1; return 1; } return 0; }
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) { return net_pipe_sync_ct(url, headers, head, hs, sink, ud, stallSec, 10000); }
 /* the same with its own connect time (a live channel's check: 3 s, so one server that hangs does not use the whole search) */
-int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec, long connectMs) {
+static int pipe_request(const char *url, const char *headers, int head, NetHdrSink hs,
+                        NetSink sink, void *ud, int stallSec, long connectMs, LiveEvent *result) {
+  if (result) *result = LD_TRANSFER;
   if (!f_easy_init && !resolve()) return 0;
   CURL *c = f_easy_init(); if (!c) return 0;
   PipeCtx x = { hs, sink, ud, 0 }; struct curl_slist *sl = NULL;
@@ -451,9 +453,28 @@ int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink 
   if (head) f_easy_setopt(c, CURLOPT_NOBODY, 1L);
   if (sl) f_easy_setopt(c, CURLOPT_HTTPHEADER, sl);
   if (caPath[0]) f_easy_setopt(c, CURLOPT_CAINFO, caPath);
-  CURLcode rc = f_easy_perform(c); long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code); f_easy_cleanup(c); if (sl) f_slist_free_all(sl); free(hd); if (pin) f_slist_free_all(pin); log_fail(rc, url);
+  CURLcode rc = f_easy_perform(c); long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code); f_easy_cleanup(c); if (sl) f_slist_free_all(sl); free(hd); if (pin) f_slist_free_all(pin);
+  if (!result) log_fail(rc, url);
+  else if (x.stopped) *result = LD_NONE; /* the local player closed the socket */
+  else if (code >= 400) *result = LD_HTTP;
+  else switch (rc) {
+    case CURLE_OK: *result = LD_NONE; break;
+    case CURLE_COULDNT_RESOLVE_HOST: *result = LD_DNS; break;
+    case CURLE_COULDNT_CONNECT: *result = LD_CONNECT; break;
+    case CURLE_OPERATION_TIMEDOUT: *result = LD_TIMEOUT; break;
+    case CURLE_SSL_CONNECT_ERROR:
+    case CURLE_PEER_FAILED_VERIFICATION: *result = LD_TLS; break;
+    default: *result = LD_TRANSFER; break;
+  }
   if (x.stopped) return -1;
   return rc == CURLE_OK ? (int)code : 0;
+}
+int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec, long connectMs) {
+  return pipe_request(url,headers,head,hs,sink,ud,stallSec,connectMs,NULL);
+}
+int net_pipe_live(const char *url, const char *headers, int head, NetHdrSink hs,
+                  NetSink sink, void *ud, LiveEvent *result) {
+  return pipe_request(url,headers,head,hs,sink,ud,5,4500,result);
 }
 
 /* ---- ranged reads ---------------------------------------------------------------------------- */
@@ -570,4 +591,53 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   if (!direct && !h->noDirect && (rc == NR_OK || rc == NR_NORANGE)) { char *e = NULL; f_easy_getinfo(h->c, CURLINFO_EFFECTIVE_URL, &e);
     if (e && *e && strcmp(e, url)) { char *o = strdup(url), *f = strdup(e); if (o && f) { free(h->orig); free(h->eff); h->orig = o; h->eff = f; led_put(o, f); fprintf(stderr, "[range] the link redirects: read straight from where it led (%.0f ms through it)\n", ms); } else { free(o); free(f); } } }
   return rc;
+}
+
+
+/* Fresh non-pooled connection, no inherited cookies, proxy or redirects.
+   Each ephemeral certificate is authenticated by the QR-bound public key.
+   Refuse old TLS backends when any required option is unavailable. */
+#include "core/guest_cast.h"
+typedef struct { int (*cancel)(void *); void *ctx; } GuestProgress;
+static int guest_progress(void *arg, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
+  (void)a; (void)b; (void)c; (void)d;
+  GuestProgress *p = arg;
+  return p->cancel(p->ctx);
+}
+
+int guest_https(const char *url, const char *pin, const char *range, int head,
+                GuestWrite headers, GuestWrite write, int (*cancel)(void *), void *ctx) {
+  if (!f_easy_init || strncmp(url, "https://", 8) || strncmp(pin, "sha256//", 8) || strlen(pin) != 52) return 0;
+  CURL *transfer = f_easy_init();
+  if (!transfer) return 0;
+  int ok = 0;
+  GuestProgress progress = {cancel, ctx};
+#define GUEST_OPTION(k,v) do { if (f_easy_setopt(transfer, CURLOPT_##k, v) != CURLE_OK) goto done; } while (0)
+  GUEST_OPTION(PINNEDPUBLICKEY, pin);
+  GUEST_OPTION(SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
+  GUEST_OPTION(SSL_VERIFYHOST, 0L);
+  GUEST_OPTION(SSL_VERIFYPEER, 0L);
+  GUEST_OPTION(PROXY, "");
+  GUEST_OPTION(FOLLOWLOCATION, 0L);
+  GUEST_OPTION(URL, url);
+  GUEST_OPTION(HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+  GUEST_OPTION(CONNECTTIMEOUT_MS, 5000L);
+  GUEST_OPTION(LOW_SPEED_LIMIT, 1L);
+  GUEST_OPTION(LOW_SPEED_TIME, 12L);
+  GUEST_OPTION(NOSIGNAL, 1L);
+  GUEST_OPTION(XFERINFOFUNCTION, guest_progress);
+  GUEST_OPTION(XFERINFODATA, &progress);
+  GUEST_OPTION(NOPROGRESS, 0L);
+  GUEST_OPTION(FAILONERROR, 1L);
+  if (range && *range) GUEST_OPTION(RANGE, range);
+  if (head) GUEST_OPTION(NOBODY, 1L);
+  GUEST_OPTION(HEADERFUNCTION, headers);
+  GUEST_OPTION(HEADERDATA, ctx);
+  GUEST_OPTION(WRITEFUNCTION, write);
+  GUEST_OPTION(WRITEDATA, ctx);
+  ok = f_easy_perform(transfer) == CURLE_OK;
+done:
+  f_easy_cleanup(transfer);
+  return ok;
+#undef GUEST_OPTION
 }

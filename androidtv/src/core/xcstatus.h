@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <time.h>
 #include "core/json.h"
+#include "core/stream_retry.h"
 
 /* The relay and player exchange only these classifications. Never display
    upstream text, which can contain a playlist address or account details. */
@@ -42,11 +43,9 @@ static inline int xc_account_reason(const cJSON *info, int reason, time_t now) {
 /* A busy previous decoder gets one gentle startup retry. A network outage
    or established broadcast gets a longer bounded reconnection window. */
 static inline double xc_retry_delay(int reason, int played, int tries) {
-  static const double delay[] = {1.5, 3, 6, 10, 16, 24};
   if (reason == XC_LIMIT || reason == XC_DISABLED || reason == XC_EXPIRED) return 0;
-  int count = played || reason == XC_OFFLINE ? 6 : 1;
-  if (reason == XC_DENIED || reason == XC_BUSY) count = 1;
-  return tries >= 0 && tries < count ? delay[tries] : 0;
+  if (tries && ((!played && reason != XC_OFFLINE) || reason == XC_DENIED || reason == XC_BUSY)) return 0;
+  return live_retry_delay(tries);
 }
 static inline const char *xc_message(int reason) {
   switch (reason) {

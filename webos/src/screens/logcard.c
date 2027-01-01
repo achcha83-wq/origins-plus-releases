@@ -122,6 +122,10 @@ static void draw(void) {
     gfx_rrect(x+P, ny, fw, gh, gh/2, on ? WHITE_A(245) : WHITE_A(30));
     char label[196];
     if (selected>=0) {
+      char incident[144];
+      if (!strcmp(RV[selected],"live") && op_live_summary(incident,sizeof incident))
+        snprintf(label,sizeof label,"%s  ·  %s",T("Send report"),incident);
+      else
       snprintf(label,sizeof label,"%s  ·  %s",T("Send report"),T(RL[selected]));
       hit_act(x+P,ny,fw,gh,on_send,0,0);
     } else snprintf(label,sizeof label,"%s",T("Choose a problem first"));

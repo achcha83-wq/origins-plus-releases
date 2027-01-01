@@ -45,6 +45,7 @@
 #include "screens/login.h"
 #include "screens/splash.h"
 #include "core/castlink.h"
+#include "core/guest_cast.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1058,6 +1059,7 @@ void app_pointer_system(int show) { if (!show) { ptr_hide(); return; } if (playe
     return; }
   ptr_show(); }
 void app_key(int k, int down, int repeat) {
+  if (down && k == K_BACK && guest_ticket()) { guest_stop(); return; }
   if (k == K_CURSOR_SHOW || k == K_CURSOR_HIDE) { if (down) app_pointer_system(k == K_CURSOR_SHOW); return; } /* a notice from the TV, not a key */
   if (k == K_INFO) { if (down && !repeat) { int on = strcmp(store_get("nerdStats", "false"), "true") != 0; store_set("nerdStats", on ? "true" : "false"); toast(on ? T("Stats for nerds on") : T("Stats for nerds off"), 1500, NULL); fprintf(stderr, "[app] Info: stats for nerds %s\n", on ? "on" : "off"); } return; } /* (the remote's Info key, wherever you are) */
   if (down && k == K_OK && !repeat) { if (PTR.eatOk || PTR.down || (PTR.clickAt && NOW - PTR.clickAt < PTR_DEDUPE)) { PTR.eatOk = 1; return; } PTR.okKeyAt = NOW; } /* the click of this same press came first */

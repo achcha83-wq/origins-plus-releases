@@ -81,7 +81,13 @@ public final class VideoPlane {
                 case MediaPlayer.Event.Buffering: buffering = ev.getBuffering(); if (evPic) { if (buffering < 100f) { if (evBufAt == 0) evBufAt = System.nanoTime(); } else if (evBufAt != 0) { long w = (System.nanoTime() - evBufAt) / 1000000; evBufAt = 0; if (w >= 500) ev("waited " + w + " ms at " + pos / 1000 + " s"); } } break; /* it says this all the time while playing: a real wait is the time not moving (the native side sees it) */
                 case MediaPlayer.Event.EndReached: ev("end at " + pos / 1000 + " s of " + dur / 1000 + " s"); state = 5; break;
                 case MediaPlayer.Event.EncounteredError: /* a connection dropped mid-film: twice again from where it was, then the player hears it */
-                    if (live == 1 && pos > 0 && retries < 2 && lastUrl != null) { retries++; final long at = pos; ui.postDelayed(() -> reopen(at), 600); ev("dropped at " + at + " ms: again (" + retries + ")"); }
+                    if (!xtream && live == 1 && pos > 0 && retries < 2 && lastUrl != null) {
+                        retries++;
+                        final long at = pos;
+                        final MediaPlayer owner = player;
+                        ui.postDelayed(() -> { if (owner == player && !userPaused) reopen(at); }, 600);
+                        ev("dropped at " + at + " ms: again (" + retries + ")");
+                    }
                     else { state = 6; error = "VLC_ERROR"; ev("error at " + pos / 1000 + " s (libVLC gives no code)"); } break;
                 case MediaPlayer.Event.TimeChanged: pos = ev.getTimeChanged(); posAt = System.nanoTime(); if (live == 0 && pos > 0) live = 1; if (vw <= 0 && !"fit".equals(sizeMode)) applySize(); break;
                 case MediaPlayer.Event.LengthChanged: dur = ev.getLengthChanged(); break;
@@ -134,11 +140,13 @@ public final class VideoPlane {
         reopen(at); }
     /* a stream that stops sending without an error (the picture frozen, the time still): after 10 s playing in place,
        open it again from where it was, three times per film at most */
+    // The native Live TV player owns the retry budget across decoder instances.
+    private static boolean xtream;
     private static int stalls;
     private static final Runnable watch = new Runnable() { public void run() {
         if (player == null) return;
         long since = posAt == 0 ? 0 : (System.nanoTime() - posAt) / 1000000;
-        if (state == 2 && live == 1 && since > 10000 && stalls < 3 && lastUrl != null && !userPaused && player.isPlaying()) { /* (paused by hand: never "stuck", whatever state libVLC says) */ stalls++; posAt = System.nanoTime(); android.util.Log.i("StremioOrigin", "[video] stuck at " + pos + " ms: again (" + stalls + ")"); reopen(pos); }
+        if (!xtream && state == 2 && live == 1 && since > 10000 && stalls < 3 && lastUrl != null && !userPaused && player.isPlaying()) { /* (paused by hand: never "stuck", whatever state libVLC says) */ stalls++; posAt = System.nanoTime(); android.util.Log.i("StremioOrigin", "[video] stuck at " + pos + " ms: again (" + stalls + ")"); reopen(pos); }
         ui.postDelayed(this, 2000);
     } };
     /* a picture that stops while the clock and the sound go on (a far seek in a downloaded file can leave the decoder
@@ -192,11 +200,12 @@ public final class VideoPlane {
           if (c.contains("mpeg-4 video") || c.contains("xvid") || c.contains("divx") || c.contains("h263") || c.contains("h.263") || c.contains("wmv") || c.contains("windows media video") || c.contains("vc-1") || c.contains("mpeg-1/2 video") || c.contains("mpeg-2 video")) return true; } } } finally { m.release(); } } catch (Throwable e) { } return false; }
     public static void liveRejoin() { run(() -> { if (player != null && lastUrl != null) { userPaused = false; open(lastUrl, 0); } }); } /* a live broadcast after a pause: opened again, at the live edge */
     static volatile boolean liveSrc; /* a live broadcast: opened again, it joins it where it is now */
-    private static void reopen(long atMs) { if (player == null || lastUrl == null) return; int spu = spuWanted; open(lastUrl, liveSrc ? 0 : atMs); if (spu != -2) { spuWanted = spu; } }
+    private static void reopen(long atMs) { if (player == null || lastUrl == null) return; int spu = spuWanted; open(lastUrl, liveSrc || xtream ? 0 : atMs); if (spu != -2) { spuWanted = spu; } }
     private static void open(String url, long startMs) {
         Media m = new Media(vlc, Uri.parse(url)); m.setHWDecoderEnabled(!swDecode, false); if (url.startsWith("file:")) m.addOption(":file-caching=150");
         m.addOption(":http-user-agent=StremioOrigin/0.1 (Android; phone)"); m.addOption(":sub-language=none"); m.addOption(":sub-track=-1");
-        m.addOption(":http-reconnect"); if (startMs > 0) m.addOption(":start-time=" + (startMs / 1000.0));
+        if (!xtream) m.addOption(":http-reconnect");
+        if (startMs > 0) m.addOption(":start-time=" + (startMs / 1000.0));
         fresh(); if (player == null) { m.release(); return; } player.setMedia(m); m.release(); player.play();
     }
     /* play once the screen is sideways with its surface ready (at most 1.5 s, then at once whatever it is): the output
@@ -207,8 +216,8 @@ public final class VideoPlane {
         if (!settled && System.nanoTime() - since < 1500000000L) { ui.postDelayed(() -> playWhenTurned(since), 40); return; }
         try { IVLCVout out = player.getVLCVout(); if (out.areViewsAttached()) out.detachViews(); out.setVideoView(view); out.attachViews(layoutL); if (view.getWidth() > 0 && view.getHeight() > 0) out.setWindowSize(view.getWidth(), view.getHeight()); } catch (Throwable e) { }
         if (!userPaused) player.play(); }
-    public static void load(final String url, final String headers, final long startMs) {
-        userPaused = false; evOpenAt = System.nanoTime(); evPic = false; evBufAt = 0; run(() -> { lastUrl = url; retries = 0; stalls = 0;
+    public static void load(final String url, final String headers, final long startMs, final boolean isXtream) {
+        userPaused = false; evOpenAt = System.nanoTime(); evPic = false; evBufAt = 0; run(() -> { lastUrl = url; xtream = isXtream; retries = 0; stalls = 0;
             ensure(); if (player == null) return; fresh(); if (player == null) return; /* (the stream before let go off the main thread) */
             Media m = new Media(vlc, Uri.parse(url));
             swDecode = false; placeView(); m.setHWDecoderEnabled(true, false);

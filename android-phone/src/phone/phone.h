@@ -71,6 +71,7 @@ typedef struct { void (*draw)(float a); int (*key)(int k); void (*gone)(void); f
 void  ph_sheet_open(const PhSheet *s);
 void  ph_sheet_close(void);
 int   ph_sheet_on(void);
+int   ph_player_owns_input(void);
 float sheet_panel(float h, float a);
 void  phone_col_push(float maxW);   /* the page drawn in a column of at most maxW, in the middle (sideways, a tablet) */
 void  phone_col_pop(void);
@@ -178,6 +179,8 @@ void  ph_streams_pick(const Item *it, const char *vid, const char *epLabel); /* 
 void ph_settings_open_about(void);
 
 /* ---- the TV ---- */
+void ph_pad_area(float x, float y, float w, float h, HitFn move);
+void ph_channel_area(float x, float y, float w, float h, HitFn change);
 void cast_init(void);
 void cast_open(void);
 void cast_pump(void);
@@ -185,6 +188,8 @@ int  cast_connected(void);
 int  cast_icon_state(void);   /* 0 no TV seen (dim), 1 seen or remembered, 2 connecting (pulse), 3 connected (glow) */
 const char *cast_tv_name(void);
 int  cast_play(const Stream *s, const char *type, const char *id, const char *vid, double startSec);
+void cast_choose_best(const char *type, const char *id, const char *vid);
+void cast_queue_title(const char *type, const char *id, const char *vid, double pos);
 int  cast_from_player(const Stream *s, const char *type, const char *id, const char *vid, double pos); /* 1 sent, 0 not (the TVs shown), -1 not and said why */
 
 /* ---- the platform's phone part ---- */
@@ -195,6 +200,14 @@ extern float KB_H;                   /* the keyboard's height in units: what sit
 int   pplat_open_player(const char *url, const char *title, const char *headers, double startSec, const char *key);
 int   pplat_open_external(const char *url, const char *title);
 int   pplat_open_url(const char *url);
+#ifdef __ANDROID__
+int   pplat_cast_settings(void);
+int   pplat_renderer_start(const char *peer, const char *local, const char *media, const char *desc, const char *source, int startSeconds, int guestPort);
+int   pplat_renderer_status(int command);
+void pplat_cast_pointer(int x, int y);
+long long pplat_cast_network(void);
+int   cast_relay_active(void);
+#endif
 int   pplat_open_external_with(const char *url, const char *title, const char *pkg); /* pkg "" : the phone's chooser */
 int   pplat_video_players(char *out, int cap);  /* "label\tpackage\n" lines */
 void  ph_play_external(const Stream *s, const char *title); /* in the chosen app (Settings), a torrent through the engine's own address */
